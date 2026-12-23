@@ -6,8 +6,7 @@ import os
 from pathlib import Path
 
 from common import (DATA_EXTS, STAGE_IDS, STAGE_NAMES, SKILL_DIR, config_path, load_json,
-                    load_settings, template_path, find_data_file)
-from env_support import sha256
+                    template_path, find_data_file, sha256)
 from platform_process import IS_WINDOWS
 
 ACTIVE = {"starting", "running", "stopping"}
@@ -170,19 +169,22 @@ def input_stamp(root, stage):
         algorithm = cfg["settings"]["model_select"].lower()
         paths += [data / "feature_dict.csv", data / ("model_train_spec_" + algorithm + ".json")]
     elif stage == "model_eval":
-        mapping = Path(load_settings(root).get("mapping_dir") or data / "mapping")
+        mapping = within(root, "data/mapping")
         paths.extend(mapping.rglob("*"))
         paths.append(data / "feature_dict.csv")
     if stage in ("data_analysis", "data_clean_split"):
         paths.extend(p for p in data.iterdir() if p.suffix.lower() in (".pkl", ".pmml"))
         paths.append(data / "feature_dict.csv")
+    for path in paths:
+        if path.is_symlink():
+            raise TaskError("unsafe_link", "项目输入不能是符号链接：" + str(path))
     return {str(p.absolute()): (dict(file_stamp(p), sha256=sha256(p))
                               if p.suffix == ".json" else file_stamp(p))
             for p in sorted(set(paths)) if p.is_file()}
 
 
 def validate_config_paths(root, stage):
-    cfg = load_json(config_path(str(root), stage))
+    cfg = load_json(within(root, "config/" + stage + "_config.json"))
     template = load_json(template_path(stage))
     if not isinstance(cfg, dict) or not isinstance(cfg.get("settings"), dict):
         raise TaskError("invalid_config", stage + " 配置结构无效，请核对原文件或从备份恢复")
@@ -193,7 +195,6 @@ def validate_config_paths(root, stage):
         for value in cfg.get(section, {}).values():
             if isinstance(value, str):
                 within(root, value)
-    within(root, "config/" + stage + "_config.json")
     return cfg
 
 
@@ -210,6 +211,8 @@ def validate_raw_inputs(root, stages):
             if path.is_file() and path.suffix in DATA_EXTS:
                 groups.setdefault(path.stem, []).append(path)
     for name, paths in groups.items():
+        for path in paths:
+            within(root, path)
         if len(paths) > 1:
             raise TaskError("ambiguous_data", "%s 有多个格式版本：%s；请明确本次数据并将其他版本移出 data/，未自动选择或删除文件" %
                             (name, "、".join(p.name for p in paths)))
@@ -337,9 +340,9 @@ def stage_statuses(root):
                 if reasons:
                     item.update(state="stale", reasons=reasons)
                 else:
-                    item.update(result=str(result), reports=record.get("reports", {}),
-                                report_error=record.get("report_error"))
-                    if any(not Path(p).is_file() for p in record.get("reports", {}).values()):
+                    reports = record.get("reports", {})
+                    item.update(result=str(result), reports=reports, report_error=record.get("report_error"))
+                    if any(not within(root, p).is_file() for p in reports.values()):
                         item["report_error"] = "报告文件缺失，可单独补生成"
             except (OSError, ValueError, TypeError, KeyError, TaskError) as exc:
                 item.update(state="invalid_result", reason=str(exc))
@@ -352,13 +355,16 @@ def validate_plan(stages, statuses):
         raise TaskError("invalid_stages", "请指定五个环节中的一个或多个：" + ", ".join(STAGE_IDS))
     if stages != sorted(set(stages), key=STAGE_IDS.index):
         raise TaskError("invalid_order", "环节必须不重复，并按数据分析 → 清洗 → 筛选 → 训练 → 评估排序")
-    scheduled = set()
-    for stage in stages:
-        for prior in STAGE_IDS[:STAGE_IDS.index(stage)]:
-            if prior not in scheduled and statuses[prior]["state"] != "succeeded":
-                raise TaskError("prerequisite_missing", "执行 %s 前需先成功运行 %s（当前 %s）" %
-                                (stage, prior, statuses[prior]["state"]))
-        scheduled.add(stage)
+    # Rerunning a stage invalidates the old results of every later stage.
+    first = STAGE_IDS.index(stages[0])
+    for prior in STAGE_IDS[:first]:
+        if statuses[prior]["state"] != "succeeded":
+            raise TaskError("prerequisite_missing", "执行 %s 前需先成功运行 %s（当前 %s）" %
+                            (stages[0], prior, statuses[prior]["state"]))
+    for prior in STAGE_IDS[first:STAGE_IDS.index(stages[-1])]:
+        if prior not in stages:
+            raise TaskError("prerequisite_missing", "重跑 %s 后原 %s 结果将失效，请重新确认是否包含该环节" %
+                            (STAGE_NAMES[stages[0]], STAGE_NAMES[prior]))
 
 
 def tail(path, limit=6000):

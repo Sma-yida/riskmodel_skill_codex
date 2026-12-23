@@ -129,7 +129,7 @@ def main():
     parser.add_argument("--stage", required=True, choices=STAGE_IDS)
     args = parser.parse_args()
     try:
-        root = work_root(resolve_workdir(args.workdir) or "riskmodel_work")
+        root = work_root(resolve_workdir(args.workdir))
         with mutation_lock(root):
             reports = generate(root, args.stage)
             record = read_record(receipt_path(root, args.stage))

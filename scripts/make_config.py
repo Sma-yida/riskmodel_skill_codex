@@ -9,7 +9,7 @@
     python3 make_config.py -w <工作目录> --show feature_select
 
 --set 是 {环节: {参数: 值}} 形式的 JSON，可以一次写多个环节；只写要改的参数，没写的保持当前值。
-JSON 里引号不好处理时，可以写进文件，改用 --set-file <文件>。
+JSON 里引号不好处理时，可以改用 --set-file <项目内文件>。
 可改的参数和取值范围见 references/ 下各环节文档的参数表，只认表里的参数。
 """
 import argparse
@@ -20,6 +20,7 @@ from contextlib import nullcontext
 import json
 import math
 import os
+from pathlib import Path
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -578,16 +579,22 @@ def prepare(workdir, all_changes):
 
 def main():
     ap = argparse.ArgumentParser(description="把确认后的参数写成环节配置文件", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
-    ap.add_argument("-w", "--workdir", help="工作目录（默认当前目录下的 riskmodel_work）")
+    ap.add_argument("-w", "--workdir", help="个人建模根目录下已选择的项目绝对路径")
     ap.add_argument("--set", dest="set_json", help="{环节: {参数: 值}} 形式的 JSON")
     ap.add_argument("--set-file", help="从文件读取 --set 的 JSON")
     ap.add_argument("--check", action="store_true", help="只检查，不写文件")
     ap.add_argument("--show", metavar="STAGE", help="查看某个环节的当前参数")
     args = ap.parse_args()
 
-    workdir = resolve_workdir(args.workdir)
+    from execution_state import TaskError, mutation_lock, within, work_root
+    if sum(value is not None for value in (args.show, args.set_json, args.set_file)) != 1:
+        emit({"ok": False, "error": "--show、--set、--set-file 必须且只能选择一个"})
+    try:
+        workdir = resolve_workdir(args.workdir)
+    except (ValueError, OSError) as exc:
+        emit({"ok": False, "error_kind": "workspace_error", "error": str(exc)})
     readonly = bool(args.check or args.show)
-    if workdir is None or (not readonly and not os.path.isdir(os.path.join(workdir, "config"))):
+    if not readonly and not os.path.isdir(os.path.join(workdir, "config")):
         emit({"ok": False, "error": "找不到工作目录%s，请先用 init_workspace.py 创建" % ("（%s）" % args.workdir if args.workdir else "")})
 
     # Read defaults at a proposed location so creating a workspace and executing
@@ -599,29 +606,35 @@ def main():
         except (OSError, ValueError) as exc:
             emit({"ok": False, "error_kind": "workspace_error", "error": str(exc)})
 
-    if args.show:
+    if args.show is not None:
         if args.show not in SPEC:
             emit({"ok": False, "error": "未知环节 %s；可选：%s" % (args.show, "、".join(STAGE_IDS))})
         try:
             cfg, exists = load_current(workdir, args.show)
-            emit({"ok": True, "stage": args.show, "name": STAGE_NAMES[args.show],
+            emit({"ok": True, "workdir": workdir, "stage": args.show, "name": STAGE_NAMES[args.show],
                   "source": "工作目录配置" if exists else "默认配置（尚未修改过）",
                   "params": user_values(args.show, cfg)})
         except (OSError, ValueError) as exc:
             emit({"ok": False, "error_kind": "config_error", "error": str(exc)})
 
     try:
-        if args.set_file:
-            with open(args.set_file, "r", encoding="utf-8-sig") as f:
+        if args.set_file is not None:
+            # Match the caller's spelling of the project parent (e.g. /var
+            # versus /private/var), then check all links inside the project.
+            request = Path(args.set_file)
+            if request.is_absolute() and Path(args.workdir) in request.parents:
+                request = request.relative_to(args.workdir)
+            if ".." in request.parts:
+                raise TaskError("path_outside_workspace", "参数请求文件不能包含上级路径")
+            with within(workdir, request).open("r", encoding="utf-8-sig") as f:
                 all_changes = json.load(f)
-        elif args.set_json is not None:
-            all_changes = json.loads(args.set_json)
         else:
-            emit({"ok": False, "error": "需要 --set、--set-file 或 --show 之一"}, 2)
+            all_changes = json.loads(args.set_json)
+    except TaskError as exc:
+        emit({"ok": False, "error_kind": exc.kind, "error": str(exc)})
     except (ValueError, OSError) as e:
         emit({"ok": False, "error": "JSON 解析失败：%s。引号不好处理时可改用 --set-file" % e})
 
-    from execution_state import TaskError, mutation_lock, within, work_root
     try:
         root = plan_workspace(workdir)[0] if args.check else work_root(workdir)
         with nullcontext() if args.check else mutation_lock(root):

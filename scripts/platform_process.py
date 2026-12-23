@@ -9,6 +9,36 @@ import time
 IS_WINDOWS = sys.platform == "win32"
 
 
+def runtime_env(cache_dir):
+    """复用沙箱解释器与镜像的 Java、线程设置，隔离项目映射和绘图缓存。"""
+    env = os.environ.copy()
+    env.pop("RISKMODEL_MAPPING_DIR", None)
+    env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1",
+               MPLBACKEND="Agg", MPLCONFIGDIR=str(cache_dir))
+    directory = Path(sys.executable).absolute().parent
+    paths = [str(directory)]
+    if IS_WINDOWS:
+        prefix = directory.parent if directory.name.lower() == "scripts" else directory
+        paths += [str(prefix / "Scripts"), str(prefix / "Library" / "bin")]
+        dll_dirs = [prefix / "Library" / "bin"]
+        env["RISKMODEL_DLL_DIRS"] = json.dumps([str(p.absolute()) for p in dll_dirs if p.is_dir()])
+    env["PATH"] = os.pathsep.join(paths) + os.pathsep + env.get("PATH", "")
+    return env
+
+
+_DLL_HANDLES = []
+
+
+def enable_windows_dlls():
+    """Python 3.8+ DLL dependency lookup does not generally search PATH.
+
+    Keep handles alive for the lifetime of the selected model interpreter.
+    """
+    if IS_WINDOWS and hasattr(os, "add_dll_directory"):
+        for path in json.loads(os.environ.get("RISKMODEL_DLL_DIRS", "[]")):
+            _DLL_HANDLES.append(os.add_dll_directory(path))
+
+
 class ProcessControlError(OSError):
     kind = "process_control_unavailable"
 

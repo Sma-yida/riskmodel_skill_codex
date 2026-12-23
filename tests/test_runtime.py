@@ -1,7 +1,6 @@
-"""Portable standard-library acceptance: python -B -m unittest discover -s tests -v.
+"""Standard-library process tests: python -B -m unittest discover -s tests -v.
 
 Uses a temporary Skill copy with a fake data-analysis backend, NEVER user models.
-Run this on Windows to exercise real Job Objects, file locks and handoff.
 """
 import json
 import os
@@ -15,7 +14,6 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1]/'scripts'
 sys.path.insert(0, str(SCRIPTS))
-from env_support import run_step
 from platform_process import IS_WINDOWS
 
 STUB = '''import json, subprocess, sys, time
@@ -62,7 +60,7 @@ def alive(pid):
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='riskmodel-runtime-')
-        self.base = Path(self.tmp.name)/'中文 空格 & test'
+        self.base = Path(self.tmp.name).resolve()/'中文 空格 & test'
         self.skill = self.base/'skill'
         self.work = self.base/'work'
         (self.skill/'scripts/modeling').mkdir(parents=True)
@@ -70,11 +68,9 @@ class RuntimeTests(unittest.TestCase):
             shutil.copy2(path,self.skill/'scripts'/path.name)
         shutil.copytree(SCRIPTS.parent/'assets',self.skill/'assets')
         (self.skill/'scripts/modeling/data_analysis.py').write_text(STUB,encoding='utf-8')
-        settings = self.base/'settings'; settings.mkdir()
-        # Test double only: backend has no third-party dependencies.
-        (settings/'settings.json').write_text(json.dumps({'python':sys.executable,'verification':{'full_passed':True}}),encoding='utf-8')
-        self.env = dict(os.environ,RISKMODEL_HOME=str(settings),PYTHONDONTWRITEBYTECODE='1',PYTHONUTF8='1',PYTHONIOENCODING='utf-8')
-        self.call('--workdir',str(self.work),script='init_workspace.py')
+        self.env = dict(os.environ,PYTHONDONTWRITEBYTECODE='1',PYTHONUTF8='1',PYTHONIOENCODING='utf-8')
+        initialized = self.call('--workdir',str(self.work),'--new',script='init_workspace.py')
+        self.assertTrue(initialized['ok'],initialized)
         (self.work/'data/data.csv').write_text('id,date,label,channel,f\n1,20240101,0,A,1\n2,20240102,1,A,2\n',encoding='utf-8')
 
     def tearDown(self):
@@ -87,7 +83,7 @@ class RuntimeTests(unittest.TestCase):
         return [sys.executable,'-B',str(self.skill/'scripts'/script)] + list(args)
 
     def call(self,*args,script='run_stage.py'):
-        result = subprocess.run(self.command(*args,script=script),env=self.env,
+        result = subprocess.run(self.command(*args,script=script),env=self.env,cwd=self.base,
                                 capture_output=True,text=True,encoding='utf-8',timeout=25)
         self.assertTrue(result.stdout,result.stderr)
         return json.loads(result.stdout)
@@ -104,6 +100,7 @@ class RuntimeTests(unittest.TestCase):
         return int(marker.read_text(encoding='utf-8'))
 
     def test_detached_success_reconnect_and_unicode_paths(self):
+        self.assertFalse((self.work/'config/project.json').exists())
         started = self.stage('--start','data_analysis')
         self.assertTrue(started['ok'],started)
         result = self.stage('--wait','--seconds','10')
@@ -111,6 +108,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(result['busy'])
         self.assertEqual(self.stage('--status')['stages']['data_analysis']['state'],'succeeded')
         self.assertTrue((self.work/'results/data_analysis.html').is_file())
+        self.assertFalse((self.work/'config/project.json').exists())
 
     def test_stop_cleans_descendants_and_blocks_mutation(self):
         (self.work/'sleep.flag').touch()
@@ -127,26 +125,43 @@ class RuntimeTests(unittest.TestCase):
 
     def test_simultaneous_starts_have_one_owner(self):
         (self.work/'sleep.flag').touch()
-        calls = [subprocess.Popen(self.command('-w',str(self.work),'--start','data_analysis'),env=self.env,
+        calls = [subprocess.Popen(self.command('-w',str(self.work),'--start','data_analysis'),env=self.env,cwd=self.base,
                                   stdout=subprocess.PIPE,stderr=subprocess.PIPE) for _ in range(2)]
         responses = [json.loads(p.communicate(timeout=20)[0]) for p in calls]
         self.assertEqual(sum(r['ok'] for r in responses),1,responses)
         self.assertEqual([r['error_kind'] for r in responses if not r['ok']],['workspace_busy'])
         self.wait_descendant()
 
-    def test_probe_cleanup_after_successful_parent_exits(self):
-        marker = self.base/'probe.pid'
-        code = "import subprocess,sys,pathlib; p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(120)']); pathlib.Path(sys.argv[1]).write_text(str(p.pid))"
-        result = run_step('probe',[sys.executable,'-c',code,str(marker)],self.base/'probe-logs',timeout=10)
-        self.assertTrue(result['ok'],result)
-        self.assertFalse(alive(int(marker.read_text())))
+    def test_checked_config_is_applied_to_only_the_selected_project(self):
+        other = self.base/'other'
+        self.assertTrue(self.call('--new', '-w', str(other), script='init_workspace.py')['ok'])
+        relative = 'config/data_analysis_config.json'
+        original = (other/relative).read_bytes()
+        def configure(*args):
+            return self.call('-w', str(self.work), *args, script='make_config.py')
+        change = ('--set', '{"data_analysis":{"gen_data_quality_report":false}}')
+        preview = configure(*change, '--check')
+        self.assertTrue(preview['ok'], preview)
+        self.assertEqual((self.work/relative).read_bytes(), original)
+        result = configure(*change)
+        self.assertEqual(result['written'], [relative])
+        self.assertEqual(result['stages'], preview['stages'])
+        params = configure('--show', 'data_analysis')['params']
+        self.assertIs(params['gen_data_quality_report'], False)
+        self.assertIs(params['save_data_quality_output'], True)
+        self.assertEqual((other/relative).read_bytes(), original)
+        self.assertFalse((self.work/'logs/task.json').exists())
 
-    def test_probe_timeout_cleans_process_tree(self):
-        marker = self.base/'timeout.pid'
-        code = "import subprocess,sys,pathlib,time; p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(120)']); pathlib.Path(sys.argv[1]).write_text(str(p.pid)); time.sleep(120)"
-        result = run_step('timeout',[sys.executable,'-c',code,str(marker)],self.base/'probe-logs',timeout=1)
-        self.assertEqual(result['error_kind'],'timeout',result)
-        self.assertFalse(alive(int(marker.read_text())))
+    def test_wrong_personal_root_rejects_all_commands(self):
+        other = self.base.parent/'other-root'
+        other.mkdir()
+        for script, args in [('init_workspace.py', ['--check']), ('make_config.py', ['--show', 'data_analysis']),
+                             ('run_stage.py', ['--status']), ('make_report.py', ['--stage', 'data_analysis'])]:
+            with self.subTest(script=script):
+                cmd = self.command('-w', str(self.work), *args, script=script)
+                result = subprocess.run(cmd, cwd=other, env=self.env, capture_output=True, timeout=15)
+                self.assertFalse(json.loads(result.stdout)['ok'])
+                self.assertIn('个人建模根目录', json.loads(result.stdout)['error'])
 
     @unittest.skipUnless(IS_WINDOWS,'Windows Job crash semantics require a real Windows host')
     def test_crashed_worker_cleans_job_and_releases_lock(self):
