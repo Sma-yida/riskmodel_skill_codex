@@ -3,9 +3,9 @@
 <!-- 参数表开始 -->
 ## 可修改参数
 
-只能修改下表中的参数；用户没提到的参数保持当前值。默认值来自原 params.json。
+只提交下表中本次指定的参数。每次新需求从 assets/config_templates 中本环节的默认模板生成，联动以预检为准。
 
-`make_config.py --set` 的写法：`{"model_train": {"model_select": 值}}`
+`run_stage.py` 的 `--config-changes` 格式为 `{"model_train": {"model_select": 值}}`。
 
 | 参数 | 中文名 | 默认值 | 说明 |
 |---|---|---|---|
@@ -85,7 +85,7 @@ run_hpo 为 true 时，Optuna 在这些范围内搜索 LightGBM 参数。写法�
 
 - optimization_targets：single 模式写 1 项，multi 模式写 2～3 项；dataset 只能是 test 或 data/ 下真实存在的 OOT 名称（如 oot_main）。
 - lightgbm_params.num_leaves 不能超过 2^max_depth（max_depth 为 -1 时不限制）。
-- 分组参数（lightgbm_params 等）只写要改的子参数，没写的保持当前值；lr_scorecard_params.adj_rules 会整体替换。
+- 分组参数（如 lightgbm_params）只提交本次指定的子参数，未指定项使用模板默认值。lr_scorecard_params.adj_rules 整体替换。
 <!-- 参数表结束 -->
 
 ## 作用与前置条件
@@ -115,23 +115,32 @@ LightGBM 的 run_hpo、n_trials、hpo_params 不控制评分卡或 AutoGluon。A
 
 读取结果时同时核对“最终选解数据集”“模型寻优方式”和完整 trial 明细，说明是否发生回退。报告中的寻优次数可能是配置预算；实际完成次数从 trial 明细/日志核对，不能把设置 10 次直接等同于成功完成 10 次。
 
-普通模式与 HPO 的树数参数分开：当前普通模式模板为 5；HPO 默认候选 [500] 覆盖普通树数，并使用早停，最终采用的树数可能少于 500。“改为 100 棵树”时先核对当前 run_hpo；已经开启寻优时不能承诺只改 lightgbm_params.n_estimators 就能生效。
+普通模式与 HPO 的树数参数分开：当前普通模式模板为 5；HPO 默认候选 [500] 覆盖普通树数，并使用早停，最终采用的树数可能少于 500。“改为 100 棵树”时先核对本次 run_hpo。本次开启寻优时不能承诺只改 lightgbm_params.n_estimators 就能生效。
 
 ## 用户说法与参数
 
-| 用户说法 | 提交给 make_config 的变化 |
+| 用户说法 | 本次 --config-changes 请求 |
 |---|---|
 | “用 LightGBM，100 棵树，2 线程” | `{"model_train":{"model_select":"LightGBM","lightgbm_params":{"n_estimators":100,"n_jobs":2}}}` |
 | “单目标，以 test 的 KS 寻优 5 次” | `{"model_train":{"model_select":"LightGBM","run_hpo":true,"n_trials":5,"optimization_mode":"single","optimization_targets":[{"dataset":"test","metric":"ks"}]}}` |
 | “多模型比较 300 秒，保存后评估” | `{"model_train":{"model_select":"AutoGluon","autogluon_params":{"autogluon_time_limit":300,"save_autogluon_predictor":true}}}` |
 | “LR 评分卡，用等频分箱” | `{"model_train":{"model_select":"LrScorecard","lr_scorecard_params":{"binning_method":"quantile"}}}` |
 
-人工分箱 adj_rules 整体替换；若用户要求只调整一个变量，先读现有规则并保留其余变量，再展示完整变化。score_scale 逐项合并，不能与模型评估的 pdo/p0 混为一组。
+人工分箱 adj_rules 整体替换。在同一份待确认需求中修改单个变量时，保留这份需求中的其他变量并展示完整规则。新需求从模板开始，score_scale 也只覆盖本轮指定项。勿将其与评估的 pdo/p0 混用。
 
 ## 复现文件与参数优先级
 
-训练前检查 `data/model_train_spec_lightgbm.json` 或 `data/model_train_spec_lrscorecard.json`（只读对应算法）。非空 use_features 优先于筛选名单；非空 model_params 会覆盖基础参数，LightGBM 还会跳过 HPO。
+预检按本次训练算法核对 `data/model_train_spec_lightgbm.json` 或 `data/model_train_spec_lrscorecard.json` 的影响。优先看本步 notes，有疑点时只读对应文件。非空 use_features 优先于筛选名单；非空 model_params 会覆盖基础参数，LightGBM 还会跳过 HPO。
 将这种影响放入需求确认。若与本次请求冲突，先让用户选择复现现有文件或更新/移走该文件，不宣称普通参数覆盖了复现文件。输出 JSON 中的特征与参数来源是最终解读依据。
+
+## 固定报告
+
+**④ 模型训练报告**　从本次执行参数开始，按算法只显示本次存在的章节。区分配置值、复现文件覆盖和寻优得到的最终参数。结尾单列 AI 分析（仅供参考）和结果与明细文件。
+
+- **LightGBM**　入模特征与来源、模型参数信息、超参数寻优信息、模型性能指标、十分箱结果及特征重要性。选解与早停口径分开。
+- **LrScorecard**　训练状态、算法信息、特征流转与实际入模、模型性能指标、基线指标及分箱复核说明。
+- **AutoGluon**　对比模型列表及 leaderboard，注明是否已保存 predictor。
+- 对话可用 `bar` 对比「模型性能指标 → 数据集指标对比 → KS值 / KS」或「leaderboard → score_val」。标明数据集或模型名，不将 score_val 擅自解释成 KS。
 
 ## 结果与明细
 
@@ -142,7 +151,7 @@ AutoGluon JSON 排名可能只列前 15 个，完整表为 `outputs/model_train/
 
 ## 推荐下一步与失败处理
 
-按 [统一交互格式](first-use.md#环节指引与推荐问) 输出指引。下一步：模型评估；执行说明：评估当前模型的区分能力和稳定性，生成评估报告；评分卡则说明复用训练结果生成摘要。
+仅在本次授权范围结束时按[统一交互格式](first-use.md#环节指引与推荐问)提示下一步可评估区分能力与稳定性。评分卡分支复用本次训练结果生成摘要。
 
 LightGBM/已保存模型的 AutoGluon 推荐问候选（选择后仍需标准需求确认）：
 1. “使用默认评估参数，评估刚训练的模型。”

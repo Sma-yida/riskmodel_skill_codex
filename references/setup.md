@@ -2,6 +2,57 @@
 
 命令与路径遵循 [SKILL.md](../SKILL.md) 的统一约定。用户选择、准备清单和确认范围见[交互指南](first-use.md)。
 
+## 沙箱程序部署与复用
+
+只在首次操作项目、切换沙箱或更换 Skill 版本时执行。由 `opensandbox-sandbox-manager` 负责服务可用性、创建或复用、就绪、上传和续期。所有远端 `exec` 的 `--cwd` 均为平台实际分配的个人根目录。根目录不明时停止，不套用公共挂载点或推算用户名。无需检查解释器、Java、依赖，也不安装软件。
+
+1. 就绪后，原样将下面整个命令交给管理技能的 `exec`。本版程序目录固定为个人根目录下的 `.risk-modeling-1.0.0-rc.4-test.1`。这是专用目录，不得当作项目。命令使用复测包内置的 SHA-256 校验程序和模板。校验过的同版目录可直接复用。
+2. 仅当返回 `upload_required` 时，核对安装在 AIWork 的本技能资源 `assets/runtime.zip` 和返回的远端绝对路径 `remote`。由管理技能按其上传规则调用 `upload --sandbox-id "$ID" --local "$LOCAL_SKILL/assets/runtime.zip" --remote "$REMOTE" --mode 600`。确认上传成功后，在同一沙箱和个人根目录再次执行下方原命令。无需上传技能外层 ZIP、重新打包或逐文件检索。宿主只读取技能和传输资源。
+3. 仅在最终退出码为 0 且返回 `ready` 时，以 `skill` 的绝对路径作为后续 `SKILL`。本次会话不再逐环节部署。若资源不可读、上传未获准、校验失败或路径冲突，说明缺项并停止。保留原目录和旧版本，由平台提供该版程序或修复权限后再试。不要覆盖、删除或改用其他版本。
+
+下方两个摘要由构建工具写入。开发源码中若仍有双下划线占位符，应使用构建后的安装包。
+
+```bash
+python3 -I -B - <<'PY'
+from pathlib import Path
+from hashlib import sha256
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+from io import BytesIO
+import json
+
+archive = "adbe742d3de070cdb0c56efecf12546a593e0025f8749f27c42a5e695f0ffa1a"
+content = "dbbe36aefcb698cfa13439c30b92b355d633cdf7119d432f8fe10813a6fed04b"
+root = Path.cwd()
+dest = root / ".risk-modeling-1.0.0-rc.4-test.1"
+upload = root / (dest.name + ".zip")
+if root == root.parent or len(archive) != 64 or dest.is_symlink() or upload.is_symlink():
+    raise SystemExit("请核对个人根目录、程序路径与安装包")
+if not dest.exists():
+    if not upload.exists():
+        print(json.dumps({"ok": True, "state": "upload_required", "remote": str(upload)}, ensure_ascii=False))
+        raise SystemExit(0)
+    if not upload.is_file() or sha256(raw := upload.read_bytes()).hexdigest() != archive:
+        raise SystemExit("运行包校验失败")
+    with TemporaryDirectory(dir=root) as tmp, ZipFile(BytesIO(raw)) as z:
+        payload = Path(tmp) / "payload"
+        z.extractall(payload)
+        if not dest.exists():
+            payload.rename(dest)
+if dest.is_symlink() or not dest.is_dir() or {p.name for p in dest.iterdir()} != {"scripts", "assets"}:
+    raise SystemExit("程序路径已被占用或内容不完整")
+h = sha256()
+for p in sorted(dest.rglob("*"), key=lambda x: x.relative_to(dest).as_posix()):
+    if p.is_symlink() or not (p.is_dir() or p.is_file()):
+        raise SystemExit("程序目录中存在异常路径")
+    if p.is_file():
+        h.update(p.relative_to(dest).as_posix().encode() + b"\0" + sha256(p.read_bytes()).digest())
+if h.hexdigest() != content:
+    raise SystemExit("程序或模板与本版不符")
+print(json.dumps({"ok": True, "state": "ready", "skill": str(dest)}, ensure_ascii=False))
+PY
+```
+
 ## 查找项目
 
 ```bash
@@ -19,9 +70,8 @@ python3 -B "$SKILL/scripts/init_workspace.py" --list
 每个项目独占一个子目录，不能使用根目录本身、链接、程序目录或与程序目录互相包含的路径。项目名只作为一个目录名传入。名称与路径带有空格或特殊字符时，作为独立参数安全传递。
 
 ```bash
-# 新建前只读预览，按需查看拟建项目的默认参数
+# 新建前只读预览
 python3 -B "$SKILL/scripts/init_workspace.py" --new --workdir "$WORK" --check
-python3 -B "$SKILL/scripts/make_config.py" -w "$WORK" --show data_analysis
 
 # 仅在确认新建后执行。若目录被另一会话占用，停止并重新核对
 python3 -B "$SKILL/scripts/init_workspace.py" --new --workdir "$WORK"
@@ -48,15 +98,17 @@ python3 -B "$SKILL/scripts/init_workspace.py" --new --workdir "$WORK"
 python3 -B "$SKILL/scripts/run_stage.py" -w "$WORK" --status
 ```
 
-同一项目一次只运行一个任务。进行中不重复启动、不写配置或删除锁。每次按实际需求选择一条操作：
+同一项目一次只运行一个任务。进行中不重复启动、不写配置或删除锁。按实际需求选择操作。
 
 | 场景 | 操作 |
 |---|---|
-| 等待正在运行的任务 | `run_stage.py -w "$WORK" --wait --seconds 30`，每次最多等待 60 秒，不限定训练总时长 |
+| 等待正在运行的任务 | `run_stage.py -w "$WORK" --wait --task-id "$TASK_ID" --after "$AFTER" --seconds 30`，每次最多等待 60 秒，不限定训练总时长 |
 | 用户要求停止 | `run_stage.py -w "$WORK" --stop`，随后确认实际状态和锁是否已释放 |
 | 计算完成但报告生成失败 | `make_report.py -w "$WORK" --stage 环节名`，核对报告后接续剩余环节 |
 
-按 `task.status` 和 `stages.<环节>.state` 判断当前进度：
+用启动返回的 `task_id` 或接续时 `--status` 返回的 `task.launch_token` 作为 `TASK_ID`，与沙箱 ID 区分。首次从 `AFTER=0` 开始。依次读取 `ready` 中的 `markdown`，每完成一环节就展示一份报告并记录该环节的分析。已展示后将 `next_after` 作为下一次的 `AFTER`，等待至 `busy=false`，最后一次返回的报告也要处理。长任务按管理技能要求及时续期，任务不匹配时重新核对。项目锁释放后按主指引为已完成的环节统一补入对话中的 AI 分析。分析未保存与建模失败分开说明。
+
+结合 `task.status` 和 `stages.<环节>.state` 判断当前进度。
 
 | 状态 | 含义与处理 |
 |---|---|
@@ -67,8 +119,8 @@ python3 -B "$SKILL/scripts/run_stage.py" -w "$WORK" --status
 | untracked / invalid_result | 历史结果未验证或结果损坏，可查原文件，不跳过验证 |
 | interrupted | 执行记录未正常结束且锁已释放，查日志后重跑 |
 | unresponsive | 超过 15 秒无执行器心跳但仍持锁，不启动重复任务，不宣称已停止 |
-| report_failed | 计算成功，报告生成失败，补生成报告后接续剩余环节 |
-| ready | 报告已修复，remaining_stages 列出原任务尚未执行的环节，按原确认范围接续 |
+| report_failed | 计算成功，报告生成失败。补报后按原任务标识与上次序号读取新增报告 |
+| ready | 报告已修复，`remaining_stages` 列出尚未执行的环节。只处理剩余范围，启动新任务时重新预检并确认 |
 
 ## 重跑与结果有效性
 
@@ -76,4 +128,4 @@ python3 -B "$SKILL/scripts/run_stage.py" -w "$WORK" --status
 
 执行器核对配置摘要、相关输入、上游记录和实际产物。训练参数变化影响训练与评估，主数据变化从分析开始失效，外部 OOT 变化从清洗开始失效。输入在执行中变化会判失败，不自动重跑所有下游环节。
 
-报告是计算完成时的快照。数据、参数或产物有变化时先查询当前状态，再引用报告。历史或过期结果不能作为当前结果发布。
+核对报告时以当次结果 JSON 中的 `settings` 为准。数据、参数或产物有变化时先查询当前状态，再引用报告。历史或过期结果不能作为当前结果发布。

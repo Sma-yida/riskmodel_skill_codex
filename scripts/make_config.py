@@ -1,22 +1,13 @@
-"""把确认后的参数写成环节配置文件 config/<环节>_config.json。
+"""按固定模板预检本轮参数。仅 run_stage 在用户确认并持有项目锁后写入。
 
-用法：
-  检查参数（不写文件，需求确认前使用）：
-    python3 make_config.py -w <工作目录> --set '{"feature_select": {"iv_thresh": 0.03}}' --check
-  用户确认后写入：
-    python3 make_config.py -w <工作目录> --set '{"feature_select": {"iv_thresh": 0.03}}'
-  查看某个环节的当前参数：
-    python3 make_config.py -w <工作目录> --show feature_select
-
---set 是 {环节: {参数: 值}} 形式的 JSON，可以一次写多个环节；只写要改的参数，没写的保持当前值。
-JSON 里引号不好处理时，可以改用 --set-file <项目内文件>。
-可改的参数和取值范围见 references/ 下各环节文档的参数表，只认表里的参数。
+python3 make_config.py -w <工作目录> --set '{"feature_select":{"iv_thresh":0.03}}' --check
+python3 make_config.py -w <工作目录> --show feature_select
+也支持 --set-file <项目内文件>。标准建模直接通过 run_stage.py 组合预检。
 """
 import argparse
 import ast
 import copy
 import datetime
-from contextlib import nullcontext
 import json
 import math
 import os
@@ -56,8 +47,8 @@ def _hpo(key):
 SPEC = {
     "data_analysis": {
         "missing_list": P("missing_list", "settings.missing_list", "缺失值标记"),
-        "gen_data_quality_report": P("bool", "settings.gen_report", "是否生成数据质量报告"),
-        "save_data_quality_output": P("bool", "settings.save_output", "是否保存中间结果"),
+        "gen_data_quality_report": P("bool", "settings.gen_report", "是否生成数据质量 Excel"),
+        "save_data_quality_output": P("bool", "settings.save_output", "是否保存统计 CSV"),
     },
     "data_clean_split": {
         "train_split_range": P("date_range", "settings.train_split_range", "训练集时间范围"),
@@ -145,8 +136,8 @@ SPEC = {
         "theta": P("number", "settings.theta", "每倍赔率分数差(theta)", gt=0),
         "p0": P("int", "settings.p0", "基准分(p0)"),
         "cut_points": P("num_list", "settings.cut_points", "分数切分点"),
-        "gen_eval_report": P("bool", "settings.gen_report", "是否生成评估报告"),
-        "save_eval_output": P("bool", "settings.save_output", "是否保存评估结果"),
+        "gen_eval_report": P("bool", "settings.gen_report", "是否生成评估 Excel"),
+        "save_eval_output": P("bool", "settings.save_output", "是否保存评估 CSV"),
     },
 }
 
@@ -493,6 +484,19 @@ def cross_check(stage, old, new, changes, template, workdir, defer_data_range=Fa
                 warnings.append("user_feature_list 中有重复特征：%s" % "、".join(dup))
 
     if stage == "model_train":
+        if not s["RUN_HPO"] and any(k in changes for k in
+                                   ("n_trials", "optimization_mode", "optimization_targets", "hpo_params")):
+            notes.append("本次未开启 LightGBM 寻优，指定的寻优参数不会生效")
+        for field, algorithm in (("lightgbm_params", "LightGBM"), ("autogluon_params", "AutoGluon"),
+                                 ("lr_scorecard_params", "LrScorecard")):
+            if field in changes and s["model_select"] != algorithm:
+                notes.append("本次算法为 %s，%s 参数不会生效" % (s["model_select"], algorithm))
+        if s["RUN_HPO"] and s["model_select"] != "LightGBM":
+            notes.append("LightGBM 寻优不会作用于 " + s["model_select"])
+        if s["RUN_HPO"] and s["model_select"] == "LightGBM":
+            search = set(s["model_selection_params"]).intersection(changes.get("lightgbm_params", {}))
+            if search:
+                notes.append("以下基础参数受寻优范围覆盖，以实际寻优结果为准：" + "、".join(sorted(search)))
         targets = s["optimization_targets"]
         if targets:
             n = len(targets)
@@ -554,6 +558,37 @@ def load_current(workdir, stage):
     return load_json(template_path(stage)), False
 
 
+# 固定行用于全默认及只改一个参数的场景。其余显式输入和联动行按需加入。
+KEY_PARAMS = {
+    "data_analysis": ("gen_data_quality_report", "save_data_quality_output"),
+    "data_clean_split": ("split_method", "test_size"),
+    "feature_select": ("iv_thresh", "psi_thresh", "miss_thresh", "corr_thresh"),
+    "model_train": ("model_select",),
+    "model_eval": ("eval_model_type", "gen_eval_report"),
+}
+
+
+def confirmation_rows(stage, template, target, changes):
+    keys = set(KEY_PARAMS[stage])
+    s = target["settings"]
+    if stage == "data_clean_split" and s["method"] == "date_range":
+        keys.discard("test_size")
+        keys.update(("train_split_range", "oot_split_range", "psi_split_range"))
+    if stage == "model_train" and s["model_select"] == "LightGBM":
+        keys.add("run_hpo")
+        if s["RUN_HPO"]:
+            keys.add("n_trials")
+    rows = []
+    for name, spec in iter_params(stage):
+        group, _, sub = name.partition(".")
+        explicit = group in changes and (not sub or sub in changes[group])
+        base, value = (get_path(cfg, spec["path"]) for cfg in (template, target))
+        if explicit or value != base or name in keys:
+            source = "用户指定" if explicit else "规则联动" if value != base else "默认"
+            rows.append(dict(param=name, label=spec["label"], default=base, value=value, source=source))
+    return rows
+
+
 def prepare(workdir, all_changes):
     """检查全部环节的改动。返回 (每个环节的结果, 错误, 提示)。"""
     results, errors, warnings = [], [], []
@@ -565,20 +600,37 @@ def prepare(workdir, all_changes):
     for stage in STAGE_IDS:
         if stage not in all_changes or stage not in SPEC:
             continue
-        old, _ = load_current(workdir, stage)
-        new, errs = apply_changes(old, stage, all_changes[stage])
+        # 旧配置仅用于识别损坏的项目。每轮独立从该版本模板构造完整目标。
+        load_current(workdir, stage)
+        template = load_json(template_path(stage))
+        explicit = all_changes[stage]
+        new, errs = apply_changes(template, stage, explicit)
         notes = []
         if not errs:
-            errs, warns, notes = cross_check(stage, old, new, all_changes[stage], load_json(template_path(stage)), workdir)
+            errs, warns, notes = cross_check(stage, template, new, explicit, template, workdir,
+                                              defer_data_range="data_analysis" in all_changes)
             warnings.extend(warns)
         errors.extend(errs)
-        results.append({"stage": stage, "name": STAGE_NAMES[stage], "changes": diff(stage, old, new),
-                        "notes": notes, "_config": new})
+        rows = [] if errs else confirmation_rows(stage, template, new, explicit)
+        results.append({"stage": stage, "name": STAGE_NAMES[stage], "changes": diff(stage, template, new),
+                        "parameters": rows, "notes": notes, "_config": new})
     return results, errors, warnings
 
 
+def write_verified(root, configs):
+    """在执行器项目锁内写入。即使与模板无差异，也要恢复默认值。"""
+    from execution_state import TaskError, within
+    paths = {s: within(root, "config/%s_config.json" % s) for s in configs}
+    for stage, path in paths.items():
+        save_json(path, configs[stage])
+    for stage, path in paths.items():
+        actual = load_json(path)
+        if json.dumps(actual, sort_keys=True) != json.dumps(configs[stage], sort_keys=True):
+            raise TaskError("config_mismatch", STAGE_NAMES[stage] + "写入与确认方案不一致，未启动任务")
+
+
 def main():
-    ap = argparse.ArgumentParser(description="把确认后的参数写成环节配置文件", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    ap = argparse.ArgumentParser(description="只读预检或查看环节参数", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument("-w", "--workdir", help="个人建模根目录下已选择的项目绝对路径")
     ap.add_argument("--set", dest="set_json", help="{环节: {参数: 值}} 形式的 JSON")
     ap.add_argument("--set-file", help="从文件读取 --set 的 JSON")
@@ -586,25 +638,18 @@ def main():
     ap.add_argument("--show", metavar="STAGE", help="查看某个环节的当前参数")
     args = ap.parse_args()
 
-    from execution_state import TaskError, mutation_lock, within, work_root
+    from execution_state import TaskError, within
     if sum(value is not None for value in (args.show, args.set_json, args.set_file)) != 1:
         emit({"ok": False, "error": "--show、--set、--set-file 必须且只能选择一个"})
     try:
         workdir = resolve_workdir(args.workdir)
     except (ValueError, OSError) as exc:
         emit({"ok": False, "error_kind": "workspace_error", "error": str(exc)})
-    readonly = bool(args.check or args.show)
-    if not readonly and not os.path.isdir(os.path.join(workdir, "config")):
-        emit({"ok": False, "error": "找不到工作目录%s，请先用 init_workspace.py 创建" % ("（%s）" % args.workdir if args.workdir else "")})
-
-    # Read defaults at a proposed location so creating a workspace and executing
-    # the reviewed modeling request can share one confirmation.
-    if readonly:
-        from init_workspace import plan_workspace
-        try:
-            plan_workspace(workdir)
-        except (OSError, ValueError) as exc:
-            emit({"ok": False, "error_kind": "workspace_error", "error": str(exc)})
+    from init_workspace import plan_workspace
+    try:
+        plan_workspace(workdir)
+    except (OSError, ValueError) as exc:
+        emit({"ok": False, "error_kind": "workspace_error", "error": str(exc)})
 
     if args.show is not None:
         if args.show not in SPEC:
@@ -636,27 +681,19 @@ def main():
         emit({"ok": False, "error": "JSON 解析失败：%s。引号不好处理时可改用 --set-file" % e})
 
     try:
-        root = plan_workspace(workdir)[0] if args.check else work_root(workdir)
-        with nullcontext() if args.check else mutation_lock(root):
-            results, errors, warnings = prepare(workdir, all_changes)
-            out = {"ok": not errors, "mode": "check" if args.check else "write", "workdir": workdir,
-                   "stages": [{k: v for k, v in r.items() if k != "_config"} for r in results]}
-            if errors:
-                out["errors"] = errors
-                out["message"] = "参数有误，未写入任何配置。请按 errors 修改后重新检查。"
-            if warnings:
-                out["warnings"] = warnings
-            if not errors and not args.check:
-                for r in results:
-                    within(root, "config/%s_config.json" % r["stage"])
-                written = []
-                for r in results:
-                    save_json(config_path(workdir, r["stage"]), r["_config"])
-                    written.append("config/%s_config.json" % r["stage"])
-                out["written"] = written
-                out["message"] = "配置已写入"
-            elif not errors:
-                out["message"] = "检查通过（未写入）。用户确认后去掉 --check 再执行一次即可写入。"
+        results, errors, warnings = prepare(workdir, all_changes)
+        out = {"ok": not errors and args.check, "mode": "check", "workdir": workdir,
+               "stages": [{k: v for k, v in r.items() if k != "_config"} for r in results]}
+        if warnings:
+            out["warnings"] = warnings
+        if errors:
+            out["errors"] = errors
+            out["error"] = "参数有误，未写入配置"
+        elif not args.check:
+            out.update(error_kind="confirmation_required",
+                       error="不支持单独保存参数。请通过 run_stage.py --check 预览，用户确认后再执行")
+        else:
+            out["message"] = "检查通过，未写入配置或启动任务"
     except (TaskError, OSError, ValueError) as exc:
         emit({"ok": False, "error_kind": getattr(exc, "kind", "config_error"), "error": str(exc)})
     emit(out)

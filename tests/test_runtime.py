@@ -91,6 +91,10 @@ class RuntimeTests(unittest.TestCase):
     def stage(self,*args):
         return self.call('-w',str(self.work),*args)
 
+    def launch(self):
+        token = self.stage('--start','data_analysis','--check')['approval']
+        return self.stage('--start','data_analysis','--approve',token)
+
     def wait_descendant(self):
         marker = self.work/'descendant.pid'
         deadline = time.monotonic()+10
@@ -101,7 +105,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_detached_success_reconnect_and_unicode_paths(self):
         self.assertFalse((self.work/'config/project.json').exists())
-        started = self.stage('--start','data_analysis')
+        started = self.launch()
         self.assertTrue(started['ok'],started)
         result = self.stage('--wait','--seconds','10')
         self.assertEqual(result['task']['status'],'succeeded',result)
@@ -112,12 +116,12 @@ class RuntimeTests(unittest.TestCase):
 
     def test_stop_cleans_descendants_and_blocks_mutation(self):
         (self.work/'sleep.flag').touch()
-        self.assertTrue(self.stage('--start','data_analysis')['ok'])
+        self.assertTrue(self.launch()['ok'])
         pid = self.wait_descendant()
         self.assertTrue(alive(pid))
-        self.assertEqual(self.stage('--start','data_analysis')['error_kind'],'workspace_busy')
+        self.assertEqual(self.stage('--start','data_analysis','--approve','busy')['error_kind'],'workspace_busy')
         change = self.call('-w',str(self.work),'--set','{"feature_select":{"iv_thresh":0.03}}',script='make_config.py')
-        self.assertEqual(change['error_kind'],'workspace_busy')
+        self.assertEqual(change['error_kind'],'confirmation_required')
         result = self.stage('--stop')
         self.assertEqual(result['task']['status'],'stopped',result)
         self.assertFalse(result['busy'])
@@ -125,7 +129,8 @@ class RuntimeTests(unittest.TestCase):
 
     def test_simultaneous_starts_have_one_owner(self):
         (self.work/'sleep.flag').touch()
-        calls = [subprocess.Popen(self.command('-w',str(self.work),'--start','data_analysis'),env=self.env,cwd=self.base,
+        token = self.stage('--start','data_analysis','--check')['approval']
+        calls = [subprocess.Popen(self.command('-w',str(self.work),'--start','data_analysis','--approve',token),env=self.env,cwd=self.base,
                                   stdout=subprocess.PIPE,stderr=subprocess.PIPE) for _ in range(2)]
         responses = [json.loads(p.communicate(timeout=20)[0]) for p in calls]
         self.assertEqual(sum(r['ok'] for r in responses),1,responses)
@@ -143,14 +148,19 @@ class RuntimeTests(unittest.TestCase):
         preview = configure(*change, '--check')
         self.assertTrue(preview['ok'], preview)
         self.assertEqual((self.work/relative).read_bytes(), original)
-        result = configure(*change)
-        self.assertEqual(result['written'], [relative])
-        self.assertEqual(result['stages'], preview['stages'])
+        self.assertFalse(configure(*change)['ok'])
+        self.assertFalse((self.work/'logs/task.json').exists())
+        args = ('--start', 'data_analysis', '--config-changes', change[1])
+        check = self.stage(*args, '--check')
+        self.assertEqual(check['confirmation'][0]['parameters'], preview['stages'][0]['parameters'])
+        run = self.stage(*args, '--approve', check['approval'])
+        self.assertTrue(run['ok'], run)
+        self.assertEqual(self.stage('--wait','--seconds','10')['task']['status'],'succeeded')
         params = configure('--show', 'data_analysis')['params']
         self.assertIs(params['gen_data_quality_report'], False)
         self.assertIs(params['save_data_quality_output'], True)
         self.assertEqual((other/relative).read_bytes(), original)
-        self.assertFalse((self.work/'logs/task.json').exists())
+        self.assertFalse((other/'logs/task.json').exists())
 
     def test_wrong_personal_root_rejects_all_commands(self):
         other = self.base.parent/'other-root'
@@ -166,7 +176,7 @@ class RuntimeTests(unittest.TestCase):
     @unittest.skipUnless(IS_WINDOWS,'Windows Job crash semantics require a real Windows host')
     def test_crashed_worker_cleans_job_and_releases_lock(self):
         (self.work/'sleep.flag').touch()
-        self.assertTrue(self.stage('--start','data_analysis')['ok'])
+        self.assertTrue(self.launch()['ok'])
         pid = self.wait_descendant()
         worker_pid = self.stage('--status')['task']['pid']
         # Kill only our isolated test worker; its Job must clean its own descendants.

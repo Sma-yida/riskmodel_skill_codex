@@ -152,7 +152,7 @@ def file_stamp(path):
     return {"bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns}
 
 
-def input_stamp(root, stage):
+def input_stamp(root, stage, cfg=None):
     """Track only this stage's raw inputs; predecessor receipts cover intermediates."""
     root = Path(root)
     data = root / "data"
@@ -165,7 +165,8 @@ def input_stamp(root, stage):
     elif stage == "feature_select":
         paths.append(data / "null_importance_config.json")
     elif stage == "model_train":
-        cfg = load_json(config_path(str(root), stage))
+        if cfg is None:
+            cfg = load_json(config_path(str(root), stage))
         algorithm = cfg["settings"]["model_select"].lower()
         paths += [data / "feature_dict.csv", data / ("model_train_spec_" + algorithm + ".json")]
     elif stage == "model_eval":

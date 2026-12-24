@@ -2,7 +2,6 @@
 import argparse
 import importlib.util
 import json
-import hashlib
 import shutil
 import threading
 import os
@@ -38,14 +37,19 @@ def write_task(root, task):
     save_json(str(task_path(root)), task)
 
 
-def inspect(root):
-    task = read_record(task_path(root))
-    busy = lock_busy(root)
+def update_liveness(task, busy):
+    """Both status views distinguish a dead owner from a stalled worker."""
     if task.get("status") in ACTIVE:
         if not busy:
             task.update(status="interrupted", error="执行进程已退出，请查看日志后重跑")
         elif time.time() - task.get("heartbeat", 0) > 15:
             task.update(status="unresponsive", error="执行器超过 15 秒没有更新，仍有进程持锁；不启动重复任务")
+
+
+def inspect(root):
+    task = read_record(task_path(root))
+    busy = lock_busy(root)
+    update_liveness(task, busy)
     if "custom_runs" in task:
         records = []
         for run_id in task["custom_runs"]:
@@ -91,6 +95,8 @@ def preflight(root, stages, projected=None):
     from common import template_path
     errors, warnings = [], []
     for s, cfg in configs.items():
+        if projected and s in projected:
+            continue  # prepare() already checked the explicit inputs and their linkages.
         normalized, bad = apply_changes(cfg, s, user_values(s, cfg))
         errors.extend(bad)
         if not bad:
@@ -118,53 +124,122 @@ def preflight(root, stages, projected=None):
     return warnings
 
 
-def review_task(root, stages, request=None, changes=None, probe=True):
-    projected = {}
-    if changes is not None:
-        from make_config import prepare
-        items, errors, _ = prepare(str(root), changes)
-        if errors or not set(changes).issubset(stages):
-            raise TaskError("invalid_config", "待写配置不属于本次范围或无效：" + str(errors))
-        projected = {item["stage"]: item["_config"] for item in items}
+def training_notes(root, cfg, explicit):
+    """Check the selected algorithm's real input, not the previous run's mode."""
+    settings = cfg["settings"]
+    algorithm = settings["model_select"].lower()
+    if algorithm not in ("lightgbm", "lrscorecard"):
+        return []
+    name = "model_train_spec_" + algorithm + ".json"
+    path = within(root, "data/" + name)
+    if not path.is_file():
+        return []
+    spec = load_json(path)
+    if not isinstance(spec, dict):
+        raise TaskError("invalid_config", name + " 顶层必须为对象")
+    features = spec.get("use_features")
+    overrides = spec.get("model_params")
+    if ((features is not None and not isinstance(features, list)) or
+            (overrides is not None and not isinstance(overrides, dict))):
+        raise TaskError("invalid_config", name + " 的 use_features 或 model_params 类型不正确")
+    notes = []
+    if features:
+        notes.append(name + " 指定了入模特征，优先于筛选名单")
+    if overrides:
+        group = "lightgbm_params" if algorithm == "lightgbm" else "lr_scorecard_params"
+        keys = sorted(overrides)
+        conflict = []
+        for key, value in explicit.get(group, {}).items():
+            if key not in overrides:
+                continue
+            # The scorecard merges scale fields separately but replaces adj_rules.
+            if key == "score_scale" and isinstance(overrides[key], dict):
+                conflict.extend("score_scale." + part for part in value
+                                if part in overrides[key] and value[part] != overrides[key][part])
+            elif overrides[key] != value:
+                conflict.append(key)
+        if algorithm == "lightgbm" and settings["RUN_HPO"]:
+            conflict.append("run_hpo")
+        if conflict:
+            raise TaskError("parameter_override", name + " 会覆盖本次要求的 " + "、".join(conflict)
+                            + "。请先明确使用复现参数还是调整复现文件")
+        notes.append(name + " 覆盖参数 " + "、".join(keys)
+                     + ("，跳过寻优" if algorithm == "lightgbm" else ""))
+    return notes
+
+
+def review_task(root, stages, request=None, changes=None, targets=None, probe=True):
+    """Prepare and bind one visible request, shared by preview and locked launch."""
+    from make_config import prepare
+    if targets is None:
+        targets = {}
+    confirmation, warnings = [], []
     if stages:
-        warnings = preflight(root, stages, projected)
+        changes = {} if changes is None else changes
+        if not isinstance(changes, dict) or not set(changes).issubset(stages):
+            raise TaskError("invalid_config", "变更必须是本次执行范围内的环节参数对象")
+        # Include unmentioned stages too, even if every target value is the default.
+        proposed = {s: changes.get(s, {}) for s in stages}
+        try:
+            items, errors, warnings = prepare(str(root), proposed)
+        except (ValueError, OSError) as exc:
+            raise TaskError("invalid_config", str(exc)) from exc
+        if errors:
+            raise TaskError("invalid_config", "；".join(err["error"] for err in errors))
+        for item in items:
+            stage = item["stage"]
+            targets[stage] = item["_config"]
+            confirmation.append({k: item[k] for k in ("stage", "name", "parameters", "notes")})
+        warnings.extend(preflight(root, stages, targets))
+        for item in confirmation:
+            if item["stage"] == "model_train":
+                item["notes"].extend(training_notes(root, targets["model_train"], proposed["model_train"]))
+            if item["stage"] == "model_eval" and targets["model_eval"]["settings"]["eval_model_type"] is None:
+                train = targets.get("model_train") or validate_config_paths(root, "model_train")
+                item["notes"].append("跟随有效训练模型 " + train["settings"]["model_select"])
     else:
         read_project(root)
-        warnings = []
     steps = custom.sequence(root, stages, request)
-    plan = {"workdir": str(root), "stages": stages, "steps": steps, "python": sys.executable, "warnings": warnings}
-    # Standard stages use the preinstalled interpreter without a sandbox probe.
+    inputs = {s: input_stamp(root, s, targets[s]) for s in stages}
+    current = {s: sha256(config_path(str(root), s)) for s in stages}
+    upstream = upstream_stamp(root, stages[0]) if stages else {}
+    token = custom.approval(root, [steps, sys.executable, inputs, current, upstream,
+                                   targets, confirmation, warnings])
+    plan = {"workdir": str(root), "stages": stages, "steps": steps, "python": sys.executable,
+            "confirmation": confirmation, "warnings": warnings, "approval": token, "executable": True,
+            "stage_inputs": inputs}
     extensions = [step for step in steps if isinstance(step, dict)]
-    if extensions:
-        raw = {s: Path(config_path(str(root), s)).read_bytes() for s in stages}
-        configs = {s: projected.get(s) or json.loads(data) for s, data in raw.items()}
-        plan["config_stamps"] = {s: hashlib.sha256(data).hexdigest() for s, data in raw.items()}
-        plan["stage_inputs"] = {s: input_stamp(root, s) for s in stages}
+    if extensions and probe:
         plan["isolation"] = custom.provider()
-        plan["approval"] = custom.approval(root, [steps, sys.executable, configs, plan["stage_inputs"]])
         modules = {m for step in extensions for m in step["spec"]["requires"]}
         sources = [step["source"] for step in extensions]
-        problem = readiness(sys.executable, root, sorted(modules), sources) if probe else None
-        plan["executable"] = problem is None
+        problem = readiness(sys.executable, root, sorted(modules), sources)
         if problem:
+            plan["executable"] = False
             warnings.append(problem)
     return plan
 
 
-def start(root, stages, request=None, approved=None):
-    # Reject missing consent before a lock file or project version can be created.
-    if approved is None and (request is not None or custom.has_hooks(root, stages)):
-        raise TaskError("confirmation_required", "请先 --check 展示完整步骤并取得确认")
-    if approved is not None:
-        preview = review_task(root, stages, request)
-        custom.require_approval(preview.get("approval"), approved)
+def start(root, stages, request=None, approved=None, changes=None):
+    if not approved:
+        raise TaskError("confirmation_required", "请先 --check 展示本次需求并取得用户确认")
+    # A custom script lacking isolation must fail before creating project files.
+    checked_custom = request is not None or custom.has_hooks(root, stages)
+    if checked_custom:
+        preview = review_task(root, stages, request, changes)
+        custom.require_approval(preview["approval"], approved)
         if not preview["executable"]:
             raise TaskError("custom_unavailable", preview["warnings"][-1])
     lock = acquire(root)
     try:
-        plan = review_task(root, stages, request, probe=False)
-        if approved is not None or "approval" in plan:
-            custom.require_approval(plan.get("approval"), approved)
+        targets = {}
+        plan = review_task(root, stages, request, changes, targets, probe=not checked_custom)
+        custom.require_approval(plan["approval"], approved)
+        if not plan["executable"]:
+            raise TaskError("custom_unavailable", plan["warnings"][-1])
+        if stages:
+            from make_config import write_verified
+            write_verified(root, targets)
         warnings = plan["warnings"]
         old = read_record(task_path(root))
         if old.get("status") in ACTIVE:
@@ -175,9 +250,9 @@ def start(root, stages, request=None, approved=None):
                 "launch_token": uuid.uuid4().hex,
                 "started_at": time.time(), "finished_at": None,
                 "warnings": warnings,
-                "configs": plan.get("config_stamps") or {s: sha256(config_path(str(root), s)) for s in stages},
-                "inputs": plan.get("stage_inputs") or {s: input_stamp(root, s) for s in stages}}
-        if "approval" in plan:
+                "configs": {s: sha256(config_path(str(root), s)) for s in stages},
+                "inputs": plan["stage_inputs"], "ready": []}
+        if any(isinstance(step, dict) for step in plan["steps"]):
             steps = []
             for step in plan["steps"]:
                 if isinstance(step, dict):
@@ -197,7 +272,7 @@ def start(root, stages, request=None, approved=None):
                                           start_new_session=True, pass_fds=(lock.fileno(),), cwd=str(root.parent))
         # Worker owns the inherited lock; closing this duplicate does not unlock it.
         return {"ok": True, "status": "starting", "pid": worker.pid, "stages": stages,
-                "workdir": str(root), "warnings": warnings, "state_file": str(task_path(root))}
+                "workdir": str(root), "task_id": task["launch_token"], "warnings": warnings, "state_file": str(task_path(root))}
     finally:
         lock.close()
 
@@ -407,6 +482,7 @@ def worker(root, fd=None, token=None):
             if sha256(config_path(str(root), stage)) != task["configs"][stage] or input_stamp(root, stage) != task["inputs"][stage]:
                 raise TaskError("inputs_changed", "等待执行期间数据或配置发生变化，请重新确认")
             record = {"status": "running", "stage": stage, "started_at": time.time(),
+                      "workdir": str(root), "launch_token": task["launch_token"],
                       "config_sha256": task["configs"][stage], "inputs": input_stamp(root, stage),
                       "upstream": upstream_stamp(root, stage),
                       "log": str(within(root, "logs/" + stage + ".log"))}
@@ -420,7 +496,7 @@ def worker(root, fd=None, token=None):
             run_child([sys.executable, "-B", "-u", str(Path(__file__).resolve()),
                        "-w", str(root), "--backend", stage], root.parent, env, custom_step=False)
             try:
-                validate_result(result_path(root, stage), stage)
+                result = validate_result(result_path(root, stage), stage)
             except (OSError, ValueError) as exc:
                 lines = tail(record["log"]).splitlines()
                 errors = [line for line in lines if "Error:" in line or "Exception:" in line or "出错:" in line]
@@ -430,6 +506,11 @@ def worker(root, fd=None, token=None):
             if (sha256(config_path(str(root), stage)) != record["config_sha256"] or
                     input_stamp(root, stage) != record["inputs"] or upstream_stamp(root, stage) != record["upstream"]):
                 raise TaskError("inputs_changed", "执行期间数据、配置或上游结果变化，本次结果不可用于后续环节")
+            # Persist settings once, before hashing, so regenerating a report never
+            # needs to guess the configuration from a later run.
+            result.pop("settings", None)
+            saved = {"报告标题": result.pop("报告标题"), "settings": cfg["settings"], **result}
+            save_json(result_path(root, stage), saved)
             record.update(status="succeeded", completed_at=time.time(), completed_ns=time.time_ns(),
                           result_sha256=sha256(result_path(root, stage)), artifacts=artifact_stamp(root, stage))
             save_json(str(receipt_path(root, stage)), record)
@@ -438,6 +519,8 @@ def worker(root, fd=None, token=None):
                 reports = generate(root, stage)
                 record.update(reports=reports, report_error=None)
                 save_json(str(receipt_path(root, stage)), record)
+                task["ready"].append(stage)
+                write_task(root, task)
             except Exception as exc:
                 record["report_error"] = str(exc)
                 save_json(str(receipt_path(root, stage)), record)
@@ -468,6 +551,36 @@ def backend(root, stage):
     return 0 if module.run(config_path(str(root), stage)) is True else 1
 
 
+def wait_reports(root, task_id, after, deadline):
+    """Progress is scoped to a launch, not to existing files in results/."""
+    while True:
+        busy = lock_busy(root)
+        task = read_record(task_path(root))
+        if task_id != task.get("launch_token"):
+            raise TaskError("task_changed", "当前项目任务已变化，请重新获取状态")
+        update_liveness(task, busy)
+        completed = task.get("ready", [])
+        if after > len(completed):
+            raise TaskError("invalid_cursor", "报告序号超过本次任务已生成数量")
+        if len(completed) > after or not busy or task.get("status") == "unresponsive" or time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    ready = []
+    if len(completed) > after:
+        states = stage_statuses(root)
+        for stage in completed[after:]:
+            record = read_record(receipt_path(root, stage))
+            if (record.get("launch_token") != task_id or states[stage]["state"] != "succeeded"
+                    or states[stage].get("report_error")):
+                raise TaskError("result_not_current", "报告已变更或无法读取，请核对当前任务")
+            ready.append({"stage": stage, "result_sha256": record["result_sha256"],
+                          "completed_ns": str(record["completed_ns"]), "json": str(result_path(root, stage)),
+                          "markdown": record["reports"]["md"], "html": record["reports"]["html"]})
+    return dict(ok=True, task_id=task_id, status=task.get("status"), busy=busy, stage=task.get("stage"),
+                ready=ready, next_after=len(completed), error=task.get("error"),
+                error_kind=task.get("error_kind"))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("-w", "--workdir")
@@ -484,17 +597,22 @@ def main():
     action.add_argument("--windows-worker", help=argparse.SUPPRESS)
     action.add_argument("--backend", choices=STAGE_IDS, help=argparse.SUPPRESS)
     p.add_argument("--seconds", type=float, default=30, help="单次等待 0–60 秒，默认 30")
+    p.add_argument("--after", type=int, help="等待本轮第 N 份报告之后的新报告，首轮用 0")
+    p.add_argument("--task-id", help="--start 返回的 task_id，与 --after 一起使用")
     p.add_argument("--check", action="store_true", help="只读预览，不保存、不启动")
     p.add_argument("--approve", metavar="DIGEST", help="用户确认后传回同一预览的摘要")
-    p.add_argument("--config-changes", metavar="JSON", help="组合预览时预计由 make_config 写入的变更；支持 -")
+    p.add_argument("--config-changes", metavar="JSON", help="从默认模板生成本次执行配置的参数，预检与启动传入相同内容，支持 -")
     args = p.parse_args()
     custom_action = any(v is not None for v in (args.custom, args.custom_workflow, args.custom_restore))
     if (args.check or args.approve is not None) and not (args.start or custom_action):
         p.error("预检或确认需指定本次任务")
     if args.check and args.approve is not None:
         p.error("请分别预检和确认")
-    if args.config_changes is not None and not (args.start and args.check):
-        p.error("--config-changes 用于标准环节的组合预览")
+    if args.config_changes is not None and not args.start:
+        p.error("--config-changes 需和 --start 一起使用")
+    if args.after is not None or args.task_id is not None:
+        if not (args.wait and args.task_id and args.after is not None and args.after >= 0):
+            p.error("增量等待请指定 --wait --task-id ID --after N，N 从 0 开始")
     def payload(text):
         if text is None:
             return None
@@ -531,8 +649,9 @@ def main():
             request = payload(args.custom)
             if args.check:
                 plan = review_task(root, stages, request, payload(args.config_changes))
+                plan.pop("stage_inputs", None)
                 emit(dict(plan, ok=True, mode="check"))
-            emit(start(root, stages, request, args.approve))
+            emit(start(root, stages, request, args.approve, payload(args.config_changes)))
         if args.stop:
             current = inspect(root)
             if current["task"].get("status") in ACTIVE | {"unresponsive"} and current["busy"]:
@@ -541,6 +660,8 @@ def main():
                 raise TaskError("stop_unconfirmed", "执行器未响应或其他操作持锁，未向未知进程发送信号；请检查 runner.log")
         if args.wait or args.stop:
             deadline = time.monotonic() + min(60, max(0, args.seconds if args.wait else 5))
+            if args.after is not None:
+                emit(wait_reports(root, args.task_id, args.after, deadline))
             while lock_busy(root) and time.monotonic() < deadline:
                 time.sleep(0.25)
         emit(inspect(root))
