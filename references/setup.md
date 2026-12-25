@@ -6,7 +6,7 @@
 
 只在首次操作项目、切换沙箱或更换 Skill 版本时执行。由 `opensandbox-sandbox-manager` 负责服务可用性、创建或复用、就绪、上传和续期。所有远端 `exec` 的 `--cwd` 均为平台实际分配的个人根目录。根目录不明时停止，不套用公共挂载点或推算用户名。无需检查解释器、Java、依赖，也不安装软件。
 
-1. 就绪后，原样将下面整个命令交给管理技能的 `exec`。本版程序目录固定为个人根目录下的 `.risk-modeling-1.0.0-rc.4-test.1`。这是专用目录，不得当作项目。命令使用复测包内置的 SHA-256 校验程序和模板。校验过的同版目录可直接复用。
+1. 就绪后，原样将下面整个命令交给管理技能的 `exec`。本版程序目录固定为个人根目录下的 `.risk-modeling-1.0.0-rc.4-test.2`。这是专用目录，不得当作项目。命令使用复测包内置的 SHA-256 校验程序和模板。校验过的同版目录可直接复用。
 2. 仅当返回 `upload_required` 时，核对安装在 AIWork 的本技能资源 `assets/runtime.zip` 和返回的远端绝对路径 `remote`。由管理技能按其上传规则调用 `upload --sandbox-id "$ID" --local "$LOCAL_SKILL/assets/runtime.zip" --remote "$REMOTE" --mode 600`。确认上传成功后，在同一沙箱和个人根目录再次执行下方原命令。无需上传技能外层 ZIP、重新打包或逐文件检索。宿主只读取技能和传输资源。
 3. 仅在最终退出码为 0 且返回 `ready` 时，以 `skill` 的绝对路径作为后续 `SKILL`。本次会话不再逐环节部署。若资源不可读、上传未获准、校验失败或路径冲突，说明缺项并停止。保留原目录和旧版本，由平台提供该版程序或修复权限后再试。不要覆盖、删除或改用其他版本。
 
@@ -21,10 +21,10 @@ from zipfile import ZipFile
 from io import BytesIO
 import json
 
-archive = "adbe742d3de070cdb0c56efecf12546a593e0025f8749f27c42a5e695f0ffa1a"
-content = "dbbe36aefcb698cfa13439c30b92b355d633cdf7119d432f8fe10813a6fed04b"
+archive = "e00f0343a7c0c0923cfc18fe2b9579d603e5d9e044f94aaba301a2c7e2876606"
+content = "180b41e3480577ca88d5b5012ece8a296d0d8311eac00591d9496afbdee0cc51"
 root = Path.cwd()
-dest = root / ".risk-modeling-1.0.0-rc.4-test.1"
+dest = root / ".risk-modeling-1.0.0-rc.4-test.2"
 upload = root / (dest.name + ".zip")
 if root == root.parent or len(archive) != 64 or dest.is_symlink() or upload.is_symlink():
     raise SystemExit("请核对个人根目录、程序路径与安装包")

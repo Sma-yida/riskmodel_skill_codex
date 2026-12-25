@@ -10,7 +10,6 @@ import re
 from pathlib import Path
 import pandas as pd
 import numpy as np
-from utils.data_utils import identify_types
 
 
 def _to_float_or_none(value):
@@ -138,10 +137,21 @@ def generate_data_quality_json(missing_sta, num_sta, cat_sta, dup_sta, con_sta, 
         total_numeric = len(num_sta) if len(num_sta) > 0 else 0
         total_categorical = len(cat_sta) if len(cat_sta) > 0 else 0
         
+        # 直接使用全量缺失统计，不能从上方按类型截取的 10 个样例中取排名。
+        missing_top = []
+        if total_features:
+            ranked = missing_sta.dropna(subset=['missing_tot']).sort_values(
+                ['missing_tot', 'feature_name'], ascending=[False, True]
+            )
+            missing_top = [
+                {"特征名称": str(row.feature_name), "缺失率": f"{row.missing_tot:.2%}"}
+                for row in ranked.head(10).itertuples()
+            ]
         feature_analysis = {
             "特征总数": total_features,
             "数值型特征总数": total_numeric,
             "类别型特征总数": total_categorical,
+            "缺失率TOP10特征": missing_top,
             "数值型特征明细（前10个，部分展示）": numeric_table,
             "类别型特征明细（前10个，部分展示）": categorical_table
         }
@@ -254,7 +264,7 @@ def generate_data_quality_json(missing_sta, num_sta, cat_sta, dup_sta, con_sta, 
         return None
 
 
-def generate_clear_split_json(data, data_cleared, method, dev_datasets, oot_datasets, df_all, output_path, channel_col, date_col, baseline_evaluation_info=None, baseline_metrics_df=None):
+def generate_clear_split_json(data, data_cleared, method, dev_datasets, oot_datasets, df_all, output_path, channel_col, date_col, baseline_evaluation_info=None, baseline_metrics_df=None, psi_source=None):
     """
     生成数据清洗和切分的JSON报告
     
@@ -333,6 +343,9 @@ def generate_clear_split_json(data, data_cleared, method, dev_datasets, oot_data
             if oot_main_df is not None:
                 split_method["验证集(OOT_MAIN)时间范围"] = "随机划分"
         
+        if psi_source:
+            split_method["PSI来源"] = psi_source
+
         # 3. 数据集分布情况
         # 整体分布
         overall_stats = df_all[df_all['month'] == 'Overall']
@@ -358,14 +371,10 @@ def generate_clear_split_json(data, data_cleared, method, dev_datasets, oot_data
         
         # 月度分布
         monthly_stats = df_all[df_all['month'] != 'Overall']
-        monthly_distribution = {
-            "训练集(DEV)": [],
-            "测试集(TEST)": []
-        }
-        
-        # 如果有oot_main，添加验证集分布
+        dataset_titles = {"DEV": "训练集(DEV)", "TEST": "测试集(TEST)"}
         if oot_main_name:
-            monthly_distribution["验证集(OOT_MAIN)"] = []
+            dataset_titles[oot_main_name] = "验证集(OOT_MAIN)"
+        monthly_distribution = {dataset_titles.get(name, name): [] for name in dataset_map}
         
         for _, row in monthly_stats.iterrows():
             month_stats = {
@@ -377,12 +386,7 @@ def generate_clear_split_json(data, data_cleared, method, dev_datasets, oot_data
                 "违约率": f"{float(row['bad_rate']):.1%}"
             }
             dataset_name = row['dataset']
-            if dataset_name == 'DEV':
-                monthly_distribution["训练集(DEV)"].append(month_stats)
-            elif dataset_name == 'TEST':
-                monthly_distribution["测试集(TEST)"].append(month_stats)
-            elif oot_main_name and dataset_name == oot_main_name:
-                monthly_distribution["验证集(OOT_MAIN)"].append(month_stats)
+            monthly_distribution[dataset_titles.get(dataset_name, dataset_name)].append(month_stats)
         
         # 4. 基线模型评估结果（可选）
         baseline_evaluation_section = None
@@ -443,7 +447,7 @@ def generate_clear_split_json(data, data_cleared, method, dev_datasets, oot_data
         return None
 
 
-def generate_feature_select_json(dev_data, use_fea, single_var, output_path, base_fea=None):
+def generate_feature_select_json(dev_data, use_fea, single_var, output_path, base_fea=None, selection_counts=None):
     """
     生成特征筛选报告的JSON文件（详细版，用于大模型理解生成报告）
     
@@ -460,6 +464,7 @@ def generate_feature_select_json(dev_data, use_fea, single_var, output_path, bas
             base_fea = []
         
         # 识别数值型和类别型特征
+        from utils.data_utils import identify_types
         num_fea_all, cat_fea_all = identify_types(df=dev_data, remove_fea=base_fea)
         
         # 从筛选后的特征中分离数值特征和类别特征
@@ -487,6 +492,11 @@ def generate_feature_select_json(dev_data, use_fea, single_var, output_path, bas
             }
         }
         
+        if selection_counts:
+            overview["筛选过程"] = [
+                {"步骤": name, "剩余特征数": n} for name, n in selection_counts
+            ]
+
         # 2. 特征详情（IV值最高的前10个筛选后特征）
         # 从single_var中筛选出use_fea中的特征，并按IV值排序
         use_fea_df = single_var[single_var['Feature'].isin(use_fea)].copy()
@@ -616,7 +626,7 @@ def generate_feature_select_json(dev_data, use_fea, single_var, output_path, bas
         # 整合所有结果
         report_data = {
             "报告标题": "特征筛选报告",
-            "报告说明": "本报告详细展示了特征筛选的结果，涵盖：特征筛选概览（总特征数、筛选后特征数、移除特征数，筛选后的特征列表（必须全部展示），特征类型分布）、特征详情（IV值最高的前10个特征的详细信息）、统计分析（IV值、缺失率、PSI值、单一值占比等统计指标）。",
+            "报告说明": "排名按入选特征的 IV 值从高到低展示，最多 10 项。完整名单见筛选后特征列表。",
             "特征筛选概览": overview,
             "特征详情": {
                 "说明": "展示筛选后特征中IV值最高的前10个特征的详细信息",
@@ -638,6 +648,142 @@ def generate_feature_select_json(dev_data, use_fea, single_var, output_path, bas
         logger = logging.getLogger(__name__)
         logger.error(f"Error generating feature selection JSON report: {str(e)}")
         return None
+
+
+def _ranking_rows(bins):
+    """输入按风险降序的 (区间, 样本数, 坏样本数)。累计 Lift 的基数是本集整体坏率。"""
+    groups = [(str(label), int(n), int(bad)) for label, n, bad in bins]
+    total = sum(n for _, n, _ in groups)
+    total_bad = sum(bad for _, _, bad in groups)
+    rows = []
+    count = bad_count = 0
+    for i, (label, n, bad) in enumerate(groups, 1):
+        if not 0 <= bad <= n:
+            raise ValueError("分箱样本数异常")
+        count += n
+        bad_count += bad
+        rows.append({
+            "分箱": i, "区间": label, "样本数": n, "好样本数": n - bad, "坏样本数": bad,
+            "坏率": f"{bad / n:.2%}" if n else None,
+            "累计Lift": round(bad_count * total / (count * total_bad), 4) if count and total_bad else None,
+        })
+    return rows
+
+
+def _quantile_ranking(data, label, prob_col, bin_num):
+    """沿用 bins_freq 的分位点及去重规则，只保留实际有样本的箱。"""
+    prob = data[prob_col]
+    n = min(bin_num, prob.nunique())
+    if n < 2:
+        return []
+    intervals = pd.qcut(prob, q=np.linspace(0, 1, n + 1), precision=10, duplicates='drop')
+    stats = data[label].groupby(intervals, observed=True, sort=True).agg(['size', 'sum'])
+    if len(stats) < 2:
+        return []
+    return _ranking_rows(stats.sort_index(ascending=False).itertuples(name=None))
+
+
+def build_ranking_tables(dev, predictions, psi, settings, prob_col, primary, primary_bins):
+    """只复用本轮已有预测。单个数据集或渠道无法排序时，保留其他结果。"""
+    label, channel, bin_num = settings['label'], settings['channel_col'], settings['bin_num']
+    ranks, by_channel, notes = {}, {}, {}
+    datasets = {'DEV': dev}
+    datasets.update({('TEST' if k.lower() == 'test' else k): df for k, df in predictions.items()})
+    # 清洗只会复制 oot_main 或 TEST。读取后索引可能变化，按原有行序比较列值。
+    if psi is not None:
+        keys = [settings['id_col'], settings['date_col'], channel, label, prob_col]
+        for name in ('oot_main', 'TEST'):
+            df = datasets.get(name)
+            if df is not None and len(psi) == len(df) and all(
+                col in df and col in psi and psi[col].array.equals(df[col].array) for col in keys
+            ):
+                notes['PSI'] = f"PSI 复用 {name}，不重复分箱。"
+                break
+        else:
+            datasets['PSI'] = psi
+
+    for name, source in datasets.items():
+        try:
+            cols = [label, prob_col] + ([channel] if channel in source else [])
+            valid = source[label].isin([0, 1]) & source[prob_col].between(0, 1)
+            data = source.loc[valid, cols]
+            if len(data) != len(source):
+                notes[name] = f"已排除 {len(source) - len(data)} 条标签或预测概率无效的样本。"
+            if name.lower() == primary.lower() and len(data) == len(source) and primary_bins is not None:
+                observed = primary_bins[primary_bins['num'] > 0]
+                rows = _ranking_rows(observed[['range', 'num', 'bad']].itertuples(index=False))
+                if len(rows) < 2 or data[prob_col].nunique() < 2:
+                    rows = []
+            else:
+                rows = _quantile_ranking(data, label, prob_col, bin_num)
+            ranks[name] = rows
+            if not rows:
+                notes[name] = notes.get(name, '') + "有效分箱不足两个，无法比较排序。"
+            elif rows[-1]["累计Lift"] is None:
+                notes[name] = notes.get(name, '') + "无坏样本，累计 Lift 不可计算。"
+            if channel not in data:
+                continue
+            # 先向量化排除没有排序信息的渠道，避免误设 ID 列后逐条分箱。
+            usable = data.groupby(channel, observed=True, sort=False)[prob_col].transform('nunique') > 1
+            for key, part in data[usable].groupby(channel, sort=False, observed=True):
+                group = _quantile_ranking(part, label, prob_col, bin_num)
+                if group:
+                    by_channel.setdefault(name, {})[str(key)] = group
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
+            notes[name] = notes.get(name, '') + ("渠道" if name in ranks else "") + "分箱不可用。"
+            print(f"{name} 分箱统计未完成：{exc}")
+    result = {"分箱排序": ranks, "渠道分箱排序": by_channel}
+    if notes:
+        result["分箱说明"] = notes
+    return result
+
+
+def _feature_bins(outputs, features, scorecard=False):
+    """仅取本项目重要性前两名的训练分箱。保留原箱序和缺失箱，空箱无坏率。"""
+    if scorecard:
+        source = outputs / 'model_train/LR/outputs/binning_detail.csv'
+        fields = ['变量名称', '训练期分箱', '样本数', '坏样本数', '数据集名称']
+    else:
+        source = outputs / 'feature_select/outputs/mono_var.csv'
+        fields = ['Feature', 'binned', 'total_count', 'bad_count']
+    if not features or not source.is_file():
+        return {}
+    bins = {}
+    try:
+        with pd.read_csv(source, usecols=fields, encoding='utf-8-sig', chunksize=20000,
+                         keep_default_na=False, dtype={fields[0]: str, fields[1]: str}) as chunks:
+            for chunk in chunks:
+                selected = chunk[chunk[fields[0]].isin(features[:2])]
+                if scorecard:
+                    selected = selected[selected['数据集名称'] == 'train']
+                for name, label, n, bad in selected[fields[:4]].itertuples(index=False, name=None):
+                    n, bad = int(n), int(bad)
+                    if not 0 <= bad <= n:
+                        raise ValueError("分箱样本数异常")
+                    bins.setdefault(name, []).append({
+                        "分箱": label, "样本数": n, "坏样本数": bad,
+                        "坏率": f"{bad / n:.2%}" if n else None,
+                    })
+    except (OSError, ValueError, TypeError, OverflowError) as exc:
+        print(f"单变量分箱明细不可用，已跳过：{exc}")
+        return {}
+    return {name: bins[name] for name in features[:2] if name in bins}
+
+
+def _trial_ks(path):
+    if not path.is_file():
+        return []
+    try:
+        fields = ['trial_number', 'ks_train', 'ks_test', 'state']
+        trials = pd.read_csv(path, usecols=fields, encoding='utf-8-sig')
+        return [
+            {"试验编号": int(row.trial_number), "训练集KS": float(row.ks_train), "测试集KS": float(row.ks_test)}
+            for row in trials.itertuples()
+            if row.state == 'COMPLETE' and math.isfinite(float(row.ks_train)) and math.isfinite(float(row.ks_test))
+        ]
+    except (OSError, ValueError, TypeError, OverflowError) as exc:
+        print(f"寻优 KS 明细不可用，已跳过：{exc}")
+        return []
 
 
 def generate_model_train_json(
@@ -699,6 +845,7 @@ def generate_model_train_json(
             "是否执行超参数寻优": optimization_info is not None,
         }
 
+        outputs = Path(output_path).parent.parent / 'outputs'
         optimization_report = None
         if optimization_info is not None:
             optimization_report = {
@@ -713,6 +860,7 @@ def generate_model_train_json(
                     for target in optimization_info["optimization_targets"]
                 ],
                 "最终选解数据集": optimization_info["selection_dataset"],
+                "寻优KS": _trial_ks(outputs / 'model_train/outputs/optuna_trials.csv'),
             }
 
         # 1. 模型基本信息
@@ -752,7 +900,8 @@ def generate_model_train_json(
         
         # 十分箱明细
         decile_details = []
-        for _, row in lift_df.iterrows():
+        ranking = _ranking_rows(lift_df[['range', 'num', 'bad']].itertuples(index=False)) if not lift_df.empty else []
+        for (_, row), rank in zip(lift_df.iterrows(), ranking):
             decile_details.append({
                 "分箱编号": int(row['level']),
                 "分数区间": str(row['range']),
@@ -761,6 +910,7 @@ def generate_model_train_json(
                 "坏样本数": int(row['bad']),
                 "坏率": f"{float(row['bad_ration']):.4f}",
                 "基准坏率": f"{float(overall_bad_rate):.4f}",
+                "累计Lift": rank["累计Lift"],
                 "Lift值": f"{float(row['lift']):.4f}"
             })  
         
@@ -772,31 +922,35 @@ def generate_model_train_json(
         }
         
         # 4. 特征重要性分析（扁平化结构）
+        # 特征字典重复行不应重复计算同一特征的分裂次数。
+        feature_imp = feature_imp.drop_duplicates('Feature')
         total_features = len(feature_imp)
         non_zero_features = len(feature_imp[feature_imp['importance_score_split'] > 0])
         
         feature_importance = {
             "总特征数": total_features,
             "非零重要性特征数": non_zero_features,
+            "重要性口径": "全模型分裂次数占比",
             "特征重要性TOP15": []
         }
         
         # 获取TOP15特征
-        top_features = feature_imp.head(15).copy()
-        if len(top_features) > 0 and top_features['importance_score_split'].sum() > 0:
-            top_features['importance_ratio'] = top_features['importance_score_split'] / top_features['importance_score_split'].sum()
-            top_features['importance_ratio'] = top_features['importance_ratio'].apply(lambda x: f"{x:.1%}")
-            top_features = top_features.where(~top_features.isna(), None)
-            
+        total_splits = feature_imp['importance_score_split'].sum()
+        if total_splits > 0:
+            top_features = feature_imp.nlargest(15, 'importance_score_split')
             for _, row in top_features.iterrows():
+                name = str(row['Feature'])
+                cn = str(row.get('feature_cn', '')).strip()
                 feature_importance["特征重要性TOP15"].append({
-                    "特征名称": str(row['Feature']),
-                    "中文名称": str(row.get('feature_cn', '未知')),
-                    "数据源": str(row.get('data_source', '未知')),
+                    "特征名称": name,
+                    "中文名称": name if cn in ('', '未知', 'nan', 'None', '<NA>') else cn,
+                    "数据源": str(row['data_source']) if pd.notna(row.get('data_source')) else '未知',
                     "分裂重要性": int(row['importance_score_split']),
                     "增益重要性": f"{row['importance_score_gain']:.3f}" if pd.notna(row.get('importance_score_gain')) else "N/A",
-                    "重要性占比": str(row['importance_ratio'])
+                    "重要性占比": f"{row['importance_score_split'] / total_splits:.2%}"
                 })
+            names = top_features.loc[top_features['importance_score_split'] > 0, 'Feature'].astype(str).tolist()
+            feature_importance["单变量分箱"] = _feature_bins(outputs, names)
         
         # 5. 基线模型指标（只展示评估数据集对应的结果）
         baseline_model_info = None
@@ -947,8 +1101,20 @@ def generate_lr_scorecard_train_json(
                 }
             )
 
+        top = feature_summary.dropna(subset=['特征重要性']).nlargest(15, '特征重要性')
+        top_names = top.loc[top['特征重要性'] > 0, '特征名'].astype(str).tolist()
         report_data = {
             "报告标题": "LrScorecard模型训练报告",
+            "特征重要性分析": {
+                "重要性口径": "LR 系数绝对值占比",
+                "特征重要性TOP15": [
+                    {"特征名称": str(row["特征名"]),
+                     "中文名称": str(row["变量含义"]).strip() if pd.notna(row["变量含义"]) and str(row["变量含义"]).strip() else str(row["特征名"]),
+                     "重要性占比": f"{row['特征重要性']:.2%}"}
+                    for _, row in top.iterrows()
+                ],
+                "单变量分箱": _feature_bins(Path(output_path).parent.parent / 'outputs', top_names, scorecard=True),
+            },
             "报告说明": "本报告展示本次WOE-LR信用评分卡的特征流转、数据集指标和最终入模变量明细。",
             "训练状态": "成功",
             "算法信息": {
@@ -1024,34 +1190,23 @@ def generate_lr_scorecard_train_json(
 
 
 def _scorecard_excel_table(sheet, title, required_headers, max_header_scan=80):
-    """Read one formatted scorecard table by title and header labels."""
+    """单次顺序扫描一个表，避免只读工作簿逐单元格反复解压。"""
     title_row = None
-    for row_index, row in enumerate(sheet.iter_rows(), start=1):
-        if any(title in str(cell.value) for cell in row if cell.value is not None):
-            title_row = row_index
-            break
-    if title_row is None:
-        raise ValueError(f"评分卡Excel缺少章节: {title}")
-
-    header_row = None
     header_map = None
-    scan_end = min(sheet.max_row, title_row + max_header_scan)
-    for row_index in range(title_row + 1, scan_end + 1):
-        values = [sheet.cell(row_index, column).value for column in range(1, sheet.max_column + 1)]
-        positions = {str(value).strip(): index + 1 for index, value in enumerate(values) if value is not None}
-        if all(header in positions for header in required_headers):
-            header_row = row_index
-            header_map = positions
-            break
-    if header_row is None:
-        raise ValueError(f"评分卡Excel章节 {title} 缺少表头: {required_headers}")
-
     records = []
-    for row_index in range(header_row + 1, sheet.max_row + 1):
-        record = {
-            header: sheet.cell(row_index, header_map[header]).value
-            for header in required_headers
-        }
+    for row_index, row in enumerate(sheet.iter_rows(values_only=True), start=1):
+        if title_row is None:
+            if any(title in str(value) for value in row if value is not None):
+                title_row = row_index
+            continue
+        if header_map is None:
+            if row_index > title_row + max_header_scan or any(re.match(r"^\d+、", str(v)) for v in row):
+                break
+            positions = {str(value).strip(): i for i, value in enumerate(row) if value is not None}
+            if all(header in positions for header in required_headers):
+                header_map = positions
+            continue
+        record = {header: row[header_map[header]] for header in required_headers}
         if all(value is None for value in record.values()):
             if records:
                 break
@@ -1064,6 +1219,10 @@ def _scorecard_excel_table(sheet, title, required_headers, max_header_scan=80):
         ):
             break
         records.append(record)
+    if title_row is None:
+        raise ValueError(f"评分卡Excel缺少章节: {title}")
+    if header_map is None:
+        raise ValueError(f"评分卡Excel章节 {title} 缺少表头: {required_headers}")
     return records
 
 
@@ -1264,27 +1423,39 @@ def generate_lr_scorecard_evaluation_json(config):
             }
         )
 
-    ranking_records = _scorecard_excel_table(
-        performance_sheet,
-        f"{primary_display}评分排序性",
-        ["分箱", "样本总数", "坏样本数", "坏样本率", "LIFT值", "累积LIFT值", "分档KS值"],
-        max_header_scan=60,
-    )
+    # Excel 的“累积LIFT值”口径不同。仅沿用原分组及人数，和树模型共用累计 Lift 公式。
+    ranks, notes = {}, {}
     score_bins = []
-    for record in ranking_records:
-        if str(record["分箱"]) == "合计":
-            continue
-        score_bins.append(
-            {
-                "评分区间": _integer_score_range(record["分箱"]),
-                "样本数": int(record["样本总数"]),
-                "坏样本数": int(record["坏样本数"]),
-                "坏样本率": f"{float(record['坏样本率']):.2%}",
-                "Lift": f"{float(record['LIFT值']):.2f}",
-                "累积Lift": f"{float(record['累积LIFT值']):.2f}",
-                "分档KS": f"{float(record['分档KS值']):.2f}",
-            }
-        )
+    for item in performance_rows:
+        display = item["数据集"]
+        name = {"训练集": "DEV", "测试集": "TEST", "主OOT": "oot_main"}.get(display, display)
+        try:
+            headers = ["分箱", "样本总数", "坏样本数"]
+            if display == primary_display:
+                headers += ["坏样本率", "LIFT值", "累积LIFT值", "分档KS值"]
+            records = _scorecard_excel_table(performance_sheet, f"{display}评分排序性", headers, max_header_scan=60)
+            records = [r for r in records if str(r["分箱"]) != "合计"]
+            rows = _ranking_rows((r["分箱"], r["样本总数"], r["坏样本数"]) for r in records)
+            if sum(row["样本数"] for row in rows) != item["样本数"]:
+                raise ValueError("分箱样本数与指标表不符")
+            if sum(row["样本数"] > 0 for row in rows) < 2:
+                raise ValueError("有效分箱不足两个，无法比较排序")
+            ranks[name] = rows
+            if display == primary_display:
+                score_bins = [
+                    {
+                        "评分区间": _integer_score_range(record["分箱"]),
+                        "样本数": row["样本数"],
+                        "坏样本数": row["坏样本数"],
+                        "坏样本率": f"{float(record['坏样本率']):.2%}",
+                        "Lift": f"{float(record['LIFT值']):.2f}",
+                        "累积Lift": f"{float(record['累积LIFT值']):.2f}",
+                        "分档KS": f"{float(record['分档KS值']):.2f}",
+                    }
+                    for record, row in zip(records, rows)
+                ]
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
+            notes[name] = f"评分卡分箱明细不可用：{exc}"
 
     has_baseline = "基线模型指标" in train_summary
     baseline_metric_lookup = {}
@@ -1336,6 +1507,8 @@ def generate_lr_scorecard_evaluation_json(config):
         },
         "分渠道模型效果": channel_rows,
         "Lift分析结果": lift_summary,
+        "分箱排序": ranks,
+        **({"分箱说明": notes} if notes else {}),
         "分数分箱统计": score_bins,
     }
     output_path = Path(config["output_path"]["eval_json_path"])
@@ -1390,7 +1563,7 @@ def generate_autogluon_train_json(leaderboard, output_path, autogluon_supported,
         return None
 
 
-def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lift_res, output_path, train_date_range, eval_dataset_key, date_col, model_info=None, score_transform_result=None, psi_details=None):
+def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lift_res, output_path, train_date_range, eval_dataset_key, date_col, model_info=None, score_transform_result=None, psi_details=None, ranking=None):
     """
     生成模型评估的JSON报告
     
@@ -1461,8 +1634,8 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
             "好样本": int(train_overall_row['good']),
             "坏样本": int(train_overall_row['bad']),
             "坏率": f"{train_overall_row['bad_ratio']:.2%}",
-            "AUC": f"{train_overall_row['auc']:.4f}",
-            "KS": f"{train_overall_row['ks']:.4f}"
+            "AUC": _format_optional_float(train_overall_row['auc']),
+            "KS": _format_optional_float(train_overall_row['ks'])
         }
         if has_baseline:
             rows = baseline_df[baseline_df['数据集'] == 'train']
@@ -1470,7 +1643,7 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
                 row = rows.iloc[0]
                 baseline_ks = _to_float_or_none(row.get('KS'))
                 baseline_auc = _to_float_or_none(row.get('AUC'))
-                if baseline_ks is not None:
+                if baseline_ks is not None and pd.notna(train_overall_row['ks']):
                     train_perf["基线KS"] = f"{baseline_ks:.4f}"
                     ks_diff = float(train_overall_row['ks']) - baseline_ks
                     train_perf["KS提升"] = f"{ks_diff:.4f}" if abs(ks_diff) > 1e-6 else "0.0000"
@@ -1488,8 +1661,8 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
                 "好样本": int(dataset_overall_row['good']),
                 "坏样本": int(dataset_overall_row['bad']),
                 "坏率": f"{dataset_overall_row['bad_ratio']:.2%}",
-                "AUC": f"{dataset_overall_row['auc']:.4f}",
-                "KS": f"{dataset_overall_row['ks']:.4f}"
+                "AUC": _format_optional_float(dataset_overall_row['auc']),
+                "KS": _format_optional_float(dataset_overall_row['ks'])
             }
             if has_baseline:
                 rows = baseline_df[baseline_df['数据集'] == dataset_name]
@@ -1497,7 +1670,7 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
                     row = rows.iloc[0]
                     baseline_ks = _to_float_or_none(row.get('KS'))
                     baseline_auc = _to_float_or_none(row.get('AUC'))
-                    if baseline_ks is not None:
+                    if baseline_ks is not None and pd.notna(dataset_overall_row['ks']):
                         dataset_perf["基线KS"] = f"{baseline_ks:.4f}"
                         ks_diff = float(dataset_overall_row['ks']) - baseline_ks
                         dataset_perf["KS提升"] = f"{ks_diff:.4f}" if abs(ks_diff) > 1e-6 else "0.0000"
@@ -1538,8 +1711,8 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
                 "好样本": int(row['good']),
                 "坏样本": int(row['bad']),
                 "坏率": f"{row['bad_ratio']:.2%}",
-                "AUC": f"{row['auc']:.4f}",
-                "KS": f"{row['ks']:.4f}"
+                "AUC": _format_optional_float(row['auc']),
+                "KS": _format_optional_float(row['ks'])
             }
             # 添加基线对比（分渠道）
             if has_baseline_channel:
@@ -1548,7 +1721,7 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
                     ch_row = ch_rows.iloc[0]
                     baseline_ks = _to_float_or_none(ch_row.get('ks'))
                     baseline_auc = _to_float_or_none(ch_row.get('auc'))
-                    if baseline_ks is not None:
+                    if baseline_ks is not None and pd.notna(row['ks']):
                         channel_perf["基线KS"] = f"{baseline_ks:.4f}"
                         ks_diff = float(row['ks']) - baseline_ks
                         channel_perf["KS提升"] = f"{ks_diff:.4f}" if abs(ks_diff) > 1e-9 else "0.0000"
@@ -1599,8 +1772,12 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
         score_transform_section = None
         if score_transform_result is not None:
             df_score = score_transform_result['df_score']
+            # 原交叉表按字符串排序，跨位数切点（如 95、130）要按实际区间重排。
+            lower = pd.to_numeric(df_score['range'].astype(str).str[1:].str.split(',').str[0], errors='coerce')
+            ordered = df_score.loc[lower.dropna().sort_values().index]
+            outside = df_score.loc[lower.isna(), 'num'].sum()
             score_bins = []
-            for _, row in df_score.iterrows():
+            for _, row in ordered.iterrows():
                 score_bins.append({
                     "分数区间": str(row['range']),
                     "样本数": int(row['num']),
@@ -1610,13 +1787,20 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
                     "样本占比": f"{row['num_ration']:.2%}"
                 })
             
+            monotonic = "是" if ordered['bad_ration'].is_monotonic_decreasing else "否"
             score_transform_section = {
                 "转换参数": score_transform_result['params'],
                 "分数切点": score_transform_result['cut_points'],
-                "坏率是否单调": "是" if score_transform_result['is_bad_rate_monotonic'] else "否",
+                "区间内样本数": int(ordered['num'].sum()),
+                "区间外样本数": int(outside),
+                "坏率是否单调": monotonic if len(ordered) > 1 else "无法判断",
                 "样本分布是否正态": "是" if score_transform_result['is_num_normal'] else "否",
                 "分数分箱统计": score_bins
             }
+            if outside:
+                score_transform_section["分数切点说明"] = (
+                    f"{int(outside)} 条样本未落入左开右闭的分数区间，未绘入分段图，样本占比仍以全体为分母。"
+                )
         
         # 整合报告（扁平化结构，中文标题）
         report_data = {
@@ -1633,6 +1817,9 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
             }
         }
         
+        if ranking:
+            report_data.update(ranking)
+
         # 添加分数转换结果（如果有）
         if score_transform_section is not None:
             report_data["分数转换结果"] = score_transform_section

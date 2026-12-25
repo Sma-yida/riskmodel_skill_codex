@@ -3,7 +3,6 @@ import argparse
 from datetime import datetime, timezone
 import html
 import json
-import math
 import os
 from pathlib import Path
 import sys
@@ -14,6 +13,7 @@ from common import STAGE_IDS, STAGE_NAMES, emit, resolve_workdir, save_json
 from execution_state import (TaskError, file_stamp, mutation_lock, read_record, receipt_path,
                              result_path, stage_statuses, validate_result, within, work_root)
 from make_config import iter_params
+from report_charts import chart, importance_panel, numeric
 
 # Only order fields. Omit absent model branches and retain new backend fields.
 SECTIONS = {
@@ -24,16 +24,7 @@ SECTIONS = {
                     "模型性能指标", "对比模型列表", "leaderboard", "等频十分箱结果分析", "特征重要性分析",
                     "基线模型指标", "用户指引"),
     "model_eval": ("评估数据集", "模型信息", "模型效果评估", "模型稳定性评估", "分渠道模型效果",
-                   "Lift分析结果", "分数分箱统计", "分数转换结果"),
-}
-CHARTS = {
-    ("违约率分析", "按月份"): ("月份", "违约率"),
-    ("违约率分析", "按渠道"): ("渠道", "违约率"),
-    ("数据集分布", "整体分布"): ("数据集", "样本量"),
-    ("特征详情", "IV值TOP10特征"): ("特征名称", "IV值"),
-    ("模型性能指标", "数据集指标对比"): ("数据集", "KS值", "KS"),
-    ("leaderboard",): ("model", "score_val"),
-    ("模型效果评估",): ("数据集", "KS"),
+                   "分数转换结果", "分数分箱统计", "分箱排序", "分箱说明"),
 }
 AI_TITLE = "AI 分析（仅供参考）"
 
@@ -79,45 +70,125 @@ def markdown(value, depth=2):
     return md_text(value) + "\n"
 
 
-def chart(path, rows):
-    """Scale bars only. Print values in their original units and precision."""
-    if path not in CHARTS or not 2 <= len(rows) <= 24:
-        return ""
-    category, *metrics = CHARTS[path]
-    key = next((field for field in metrics if all(field in row for row in rows)), None)
-    if not key or any(row.get(category) in ("", None) for row in rows):
-        return ""
-    raw = [scalar(row[key]) for row in rows]
-    if len({x.endswith("%") for x in raw}) != 1:
-        return ""
-    try:
-        values = [float(x[:-1] if x.endswith("%") else x) for x in raw]
-    except ValueError:
-        return ""
-    if any(v < 0 or not math.isfinite(v) for v in values) or not max(values):
-        return ""
-    bars = "".join(
-        '<div class="bar"><span>%s</span><i><b style="width:%.4f%%"></b></i><strong>%s</strong></div>'
-        % (html.escape(scalar(row[category])), val / max(values) * 100, html.escape(label))
-        for row, val, label in zip(rows, values, raw))
-    return '<figure><figcaption>各%s的%s</figcaption>%s</figure>' % (category, key, bars)
+def cell(value):
+    return html.escape(scalar(value))
+
+
+def html_table(keys, rows, ranking=False, links=None):
+    out = ['<div class="table"><table><thead><tr>']
+    out.extend('<th scope="col">' + cell(k) + '</th>' for k in keys)
+    out.append('</tr></thead><tbody>')
+    previous = None
+    for i, row in enumerate(rows):
+        out.append('<tr>')
+        for j, (key, value) in enumerate(zip(keys, row)):
+            attr, text = "", cell(value)
+            if links and j == 0:
+                text = '<a href="%s">%s</a>' % (links[i], text)
+            if ranking:
+                number = numeric(value)
+                if value is None:
+                    text = "—"
+                if key == "累计 Lift" and number is not None:
+                    alpha = min(abs(number - 1) * .13, .29)
+                    color = "194,73,42" if number > 1 else "7,130,116"
+                    attr = f' style="background:rgba({color},{alpha:.3f});font-weight:650"'
+                if key == "坏率":
+                    if previous is not None and number is not None and number > previous:
+                        text = '<strong class="rise" title="高于上一箱">' + text + ' ↑</strong>'
+                    previous = number
+            out.append('<td' + attr + '>' + text + '</td>')
+        out.append('</tr>')
+    out.append('</tbody></table></div>')
+    return "".join(out)
 
 
 def html_body(value, depth=2, path=()):
     table = table_rows(value)
     if table:
-        keys, rows = table
-        return (chart(path, value) + '<div class="table"><table><thead><tr>' +
-                ''.join('<th scope="col">' + html.escape(str(k)) + '</th>' for k in keys) +
-                '</tr></thead><tbody>' + ''.join('<tr>' + ''.join('<td>' + html.escape(scalar(v)) + '</td>' for v in row) + '</tr>' for row in rows) + '</tbody></table></div>')
+        figure = chart(path, value)
+        return figure + html_table(*table)
     if isinstance(value, dict) and value:
+        parts = []
         level = min(depth, 6)
-        return ''.join(('<section><h{n}>{k}</h{n}>{v}</section>'.format(n=level, k=html.escape(str(k)), v=html_body(v, depth + 1, path + (k,))))
-                       if isinstance(v, (dict, list)) else ('<p><strong>' + html.escape(str(k)) + '：</strong> ' + html.escape(scalar(v)) + '</p>')
-                       for k, v in value.items())
+        for k, v in value.items():
+            if k == "特征重要性TOP15":
+                parts.append(importance_panel(value))
+                if not v:
+                    continue
+            if k == "单变量分箱" and not v:
+                continue
+            if k in ("筛选后特征列表", "入模特征列表", "类别特征列表", "单变量分箱", "模型参数", "寻优参数", "模型关键参数"):
+                parts.append('<details><summary>%s</summary>%s</details>' %
+                             (cell(k), html_body(v, depth + 1, path + (k,))))
+            elif isinstance(v, dict) or (isinstance(v, list) and any(isinstance(x, (list, dict)) for x in v)):
+                parts.append('<section><h{n}>{k}</h{n}>{v}</section>'.format(
+                    n=level, k=cell(k), v=html_body(v, depth + 1, path + (k,))))
+            else:
+                parts.append('<div class="fact"><span>' + cell(k) + '</span><b>' +
+                             ("、".join(map(cell, v)) if isinstance(v, list) and v else cell(v)) + '</b></div>')
+        return "".join(parts)
     if isinstance(value, list) and value:
-        return '<ul>' + ''.join('<li>' + html_body(v, depth + 1) + '</li>' for v in value) + '</ul>'
-    return '<p>' + html.escape(scalar(value)) + '</p>'
+        return '<p>' + "、".join(map(cell, value)) + '</p>'
+    return '<p>' + cell(value) + '</p>'
+
+
+RANK_NOTE = ("各集独立按风险从高到低分箱。同一行比较风险排名，分数边界可能不同。"
+             "累计 Lift = 截至本箱的累计坏率 ÷ 本集整体坏率。")
+
+
+def ranking_views(datasets):
+    """只按一致的实际箱号横向对照。独立数据集分组，避免宽对话表格。"""
+    md = [RANK_NOTE]
+    parts = ['<p class="note">' + RANK_NOTE + ' ↑ 表示坏率高于上一箱。破折号表示无法计算。</p><div class="ranks">']
+    groups = {}
+    for dataset, rows in datasets.items():
+        if not rows:
+            md.append(md_text(dataset) + " 无可用分箱。")
+            parts.append('<p>' + cell(dataset) + ' 无可用分箱。</p>')
+            continue
+        groups.setdefault(tuple(row["分箱"] for row in rows), []).append(dataset)
+        cols = ("分箱", "样本数", "好样本数", "坏样本数", "坏率", "累计Lift")
+        table = html_table(("箱", "样本数", "好样本", "坏样本", "坏率", "累计 Lift"),
+                           [[row.get(key) for key in cols] for row in rows], ranking=True)
+        parts.append('<div><h3>' + cell(dataset) + '</h3>' + table + '</div>')
+    if len(groups) > 1:
+        md.append("实际分箱不同，按箱号分别对照。")
+    for bins, names in groups.items():
+        for offset in range(0, len(names), 3):
+            merged = []
+            for i, rank in enumerate(bins):
+                item = {"分箱": rank}
+                for name in names[offset:offset + 3]:
+                    row = datasets[name][i]
+                    for key, label in (("坏率", "坏率"), ("累计Lift", "累计 Lift")):
+                        item[name + " " + label] = row[key] if row.get(key) is not None else "—"
+                merged.append(item)
+            md.append(markdown(merged))
+    parts.append('</div>')
+    return "\n\n".join(md), "".join(parts)
+
+
+def display_data(data):
+    # The historical lift uses a different denominator. Keep it in the original JSON only.
+    filtered = {}
+    for k, v in data.items():
+        if k == "渠道分箱排序":
+            continue
+        if k == "Lift分析结果":
+            if "分箱排序" not in data and isinstance(v, dict) and v.get("分箱明细"):
+                filtered["主评估集历史分箱明细"] = [
+                    {a: b for a, b in row.items() if "lift" not in a.lower()} for row in v["分箱明细"]]
+            continue
+        if k == "等频十分箱结果分析" and isinstance(v, dict):
+            v = {key: val for key, val in v.items() if "lift" not in key.lower()}
+            if isinstance(v.get("十分箱明细"), list):
+                v["十分箱明细"] = [{a: b for a, b in row.items() if "lift" not in a.lower() or a == "累计Lift"}
+                               for row in v["十分箱明细"]]
+        if k == "分数分箱统计" and isinstance(v, list):
+            v = [{a: b for a, b in row.items() if "lift" not in a.lower() or a == "累计Lift"} for row in v]
+        filtered[k] = v
+    return filtered
 
 
 def atomic_text(path, content):
@@ -137,25 +208,52 @@ def atomic_text(path, content):
 
 
 STYLE = """
-*{box-sizing:border-box}body{margin:0;background:#f0f5f6;color:#1c333f;font:15px/1.65 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
-main{max-width:1136px;margin:32px auto;padding:0 24px}header{background:#113c4e;color:white;padding:26px 30px;border-radius:16px}
-small{color:#bbebe2;font-size:14px}h1{font-size:clamp(23px,4vw,31px);margin:5px 0 2px}h2{font-size:21px;margin:0 0 15px}
-h3{font-size:17px;color:#08645e;margin:20px 0 12px}h4,h5,h6{font-size:15px;margin:16px 0 6px}p{margin:6px 0}
-main>section{margin:18px 0;background:white;border:1px solid #dbe6e8;padding:22px 28px;border-radius:14px}
-header,h2,h3,p,li,td,summary,span{overflow-wrap:anywhere;white-space:pre-wrap}li p{margin:0}
-.note{font-size:14px;color:#486470;margin:12px 0}details{margin:12px 0}summary{color:#075d67;cursor:pointer;font-weight:600}
-.table{overflow-x:auto;margin:10px 0;border:1px solid #dbe6e8;border-radius:9px}
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5fa;color:#192f46;font:15px/1.65 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1220px;margin:30px auto;padding:0 24px 30px}
+header{background:linear-gradient(117deg,#102b50,#124772 75%,#08666b);color:white;padding:25px 32px 28px;border-radius:16px}
+.eyebrow{display:flex;justify-content:space-between;align-items:center;color:#9bf3df;letter-spacing:.09em;font-size:13px}
+.eyebrow b{border:1px solid #ffffff50;border-radius:22px;padding:2px 13px;color:#fff;font-weight:500}
+small{color:#526881;font-size:13px}header small{color:#d4e5fa}
+h1{font-size:clamp(23px,4vw,31px);margin:5px 0 2px;letter-spacing:.025em}
+h2{font-size:20px;margin:0 0 16px;line-height:1.25;padding-left:12px;border-left:4px solid #168477}
+h3{font-size:16px;color:#115c73;margin:21px 0 9px}h4,h5,h6{font-size:15px;margin:16px 0 6px}p{margin:6px 0}
+main>section,main>details{margin:16px 0;background:white;border:1px solid #dfe7f0;padding:24px 28px;border-radius:14px}
+h1,h2,h3,p,li,td,summary,span,b{overflow-wrap:anywhere;white-space:pre-wrap}
+.note{font-size:13px;color:#516579;margin:10px 0}
+main>.note{margin:10px 4px}
+.fact{display:inline-flex;flex-direction:column;gap:2px;vertical-align:top;min-width:17%;max-width:100%;padding:6px 28px 8px 0}
+.fact span{color:#576c82;font-size:13px}.fact b{font-weight:600;font-size:16px}
+details{margin:12px 0}summary{color:#145271;cursor:pointer;font-weight:600;font-size:14px}
+.trace{padding:11px 24px;background:#f9fbfe}.trace>summary{font-weight:500;color:#48637b;font-size:13px}
+.table,.plot{overflow-x:auto;margin:10px 0}.table{border:1px solid #e0e8f1;border-radius:9px}
 table{border-collapse:collapse;width:100%;font-size:14px}th,td{padding:9px 13px;text-align:left;vertical-align:top}
-th{background:#e5f1f1;color:#164e55;white-space:nowrap}td{border-top:1px solid #e1e9ed;min-width:6em}
-tr:nth-child(even){background:#f7fafb}tr:hover{background:#eff8f7}a{color:#11617c;text-underline-offset:3px}
-figure{margin:16px 0;padding:16px;background:#f6fafb;border-radius:10px}figcaption{font-weight:650;margin-bottom:9px}
-.bar{display:grid;grid-template-columns:minmax(90px,25%) 1fr minmax(76px,auto);align-items:center;gap:12px;font-size:14px;padding:4px 0}
-.bar strong{text-align:right}.bar i,.bar b{display:block;height:10px;background:#e0ecec;border-radius:3px}.bar b{background:#0c837a}
-.ai{background:#fffaf0;border:1px solid #ebd8af;color:#644719}.ai h2{font-size:18px}
-@media(max-width:660px){main{margin:10px auto;padding:0 10px}header,main>section{padding:16px}figure{padding:10px}.bar{gap:6px}}
-@media print{body{background:white;font-size:10pt}main{max-width:none;margin:0;padding:0}header,small{color:#123845}
-main>section{padding:10px 0;border:0}.table{overflow:visible}table{table-layout:fixed;font-size:8pt}td,th{padding:3px;min-width:0;white-space:normal;overflow-wrap:anywhere}
-thead{display:table-header-group}tr,figure{break-inside:avoid}h2,h3{break-after:avoid}details>*{display:block}}
+th{background:#edf3fb;color:#234467;white-space:nowrap}td{border-top:1px solid #e8edf5;min-width:6em}
+tr:nth-child(even){background:#f9fbfd}tr:hover{background:#f0f8ff}a{color:#105da9;text-underline-offset:3px}
+figure{margin:12px 0;padding:17px 20px;background:#f6f9fd;border-radius:11px;min-width:0}
+figcaption{font-weight:650;margin-bottom:9px;color:#1b405e}.legend{display:flex;gap:18px;color:#53677c;font-size:13px}
+.legend span:before{content:"";display:inline-block;width:14px;height:8px;background:#377fd8;margin-right:6px;border-radius:2px}
+.legend .s1:before{background:#cc5134;height:3px;vertical-align:middle}
+.plot svg{display:block;width:100%;max-height:410px}.plot text{font:12px system-ui,sans-serif;fill:#4c647c}
+.plot text.label{fill:#973920;font-weight:600;font-size:11px;paint-order:stroke;stroke:#f6f9fd;stroke-width:3px}
+.bar{display:grid;grid-template-columns:minmax(90px,28%) 1fr minmax(60px,auto);align-items:center;gap:12px;font-size:14px;padding:5px 0}
+.bar strong{text-align:right;font-weight:600}.bar i,.bar b{display:block;height:11px;background:#e4ecf6;border-radius:2px}
+.bar b{background:#2a70ca}.importance,.insights{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.importance>figure{display:flex;flex-direction:column;justify-content:space-evenly}
+.importance .bar{grid-template-columns:minmax(90px,42%) 1fr 56px;font-size:13px;line-height:1.5}
+.ranks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:0 14px}
+.ranks>div{min-width:0}.ranks td,.ranks th{min-width:0;padding:7px 5px;text-align:right;white-space:nowrap;font-size:13px}
+.rise{color:#b74725}
+.ai{border:1px solid #c3e2de;background:#f4fbfa}.ai h2{font-size:18px;color:#135b59}
+.insights div{padding:14px 18px;background:white;border-radius:10px}.insights h3{margin:0;color:#13756a;font-size:14px}.insights p{margin-bottom:0}
+@media(max-width:980px){.importance{grid-template-columns:minmax(0,1fr)}.fact{min-width:25%}}
+@media(max-width:660px){main{margin:10px auto;padding:0 10px}header,main>section{padding:16px}.trace{padding:10px 14px}
+figure{padding:10px}.bar{gap:6px;font-size:13px}.fact{min-width:50%;padding-right:10px}.fact b{font-size:14px}
+.insights{grid-template-columns:minmax(0,1fr);gap:8px}.legend{gap:10px;font-size:12px}}
+@media print{body{background:white;font-size:10pt}main{max-width:none;margin:0;padding:0}header,header small,.eyebrow,.eyebrow b{color:#123845}
+main>section{padding:10px 0;border:0}.plot svg{min-width:0!important}.table{overflow:visible}
+table{table-layout:fixed;font-size:8pt}td,th{padding:3px;min-width:0;white-space:normal;overflow-wrap:anywhere}
+thead{display:table-header-group}tr,figure{break-inside:avoid}h2,h3{break-after:avoid}}
 """
 
 
@@ -189,53 +287,111 @@ def settings_tables(stage, settings):
     return "\n\n".join(md), "".join(body)
 
 
-def files(root, stage, record):
-    links = [(stage + "." + ext, label) for ext, label in
-             (("html", "HTML 报告"), ("md", "Markdown 报告"), ("json", "原始结果 JSON"))]
+PURPOSES = {
+    "data_quality_report.xls": "数据质量明细", "qa_missing_sta.csv": "字段缺失统计",
+    "qa_default_sta.csv": "违约率明细", "target_stats_report.csv": "切分后标签分布",
+    "train.parquet": "训练样本", "test.parquet": "测试样本", "psi.parquet": "稳定性对照样本",
+    "use_fea.json": "入选特征名单", "single_var.csv": "单变量统计", "mono_var.csv": "单变量分箱明细",
+    "feature_imp.csv": "全部特征重要性", "optuna_trials.csv": "超参数寻优记录",
+    "model_params.json": "模型参数", "final_model_fea.json": "最终入模特征",
+    "score_distribution.png": "转分后样本分布", "model_evaluation_report.xlsx": "模型评估明细",
+    "autogluon_leaderboard.csv": "候选模型排名", "binning_detail.csv": "评分卡分箱明细",
+    "binning_review.csv": "评分卡分箱审阅", "scorecard_points.csv": "评分卡分值明细",
+}
+
+
+def purpose(name):
+    if name in PURPOSES:
+        return PURPOSES[name]
+    if name.startswith("oot_") and name.endswith(".parquet"):
+        return "跨期验证样本"
+    if name.endswith("_lift_res.csv"):
+        return "分箱提升明细"
+    return {".csv": "统计明细", ".xlsx": "工作簿", ".xls": "工作簿", ".json": "结构化结果",
+            ".pmml": "模型交换文件", ".pkl": "序列化文件", ".png": "分析图",
+            ".parquet": "数据文件"}.get(Path(name).suffix.lower(), "环节输出文件")
+
+
+def file_views(root, stage, record, sample):
+    rows, links = [], []
+
+    def add(path, description):
+        rows.append({"文件名称": Path(path).name, "中文用途": description, "存放路径": path})
+        links.append(quote("../" + path, safe="/."))
+
+    for ext, label in (("html", "离线图文报告"), ("md", "结构化文字报告"), ("json", "原始统计结果")):
+        add("results/" + stage + "." + ext, label)
     artifacts = dict(record.get("artifacts", {}))
     if stage == "model_eval":
         artifacts.update(read_record(receipt_path(root, "model_train")).get("artifacts", {}))
-    for name, stamp in artifacts.items():
-        p = within(root, name)
-        if p.is_file() and file_stamp(p) == stamp:
-            links.append(("../" + name, name))
-    return [(quote(url, safe="/."), label) for url, label in links]
+    for name, stamp in sorted(artifacts.items()):
+        path = within(root, name)
+        if path.is_file() and file_stamp(path) == stamp:
+            prefix = "训练环节 · " if stage == "model_eval" and name.startswith("outputs/model_train/") else ""
+            add(name, prefix + purpose(path.name))
+    hint = "模拟路径，仅示意文件用途。" if sample else "路径相对于项目根目录。单独下载报告后，其他文件需在原项目中查看。"
+    return len(rows), markdown(rows), '<p class="note">' + hint + '</p>' + html_table(
+        *table_rows(rows), links=None if sample else links)
 
 
-def render(root, stage, data, record):
+def analysis_views(text):
+    labels = ("关键发现", "异常识别", "风险提示", "后续建议")
+    lines = text.strip().splitlines()
+    if len(lines) == len(labels) and all(line.startswith(label + "：") for line, label in zip(lines, labels)):
+        entries = [(label, line[len(label)+1:].strip()) for label, line in zip(labels, lines)]
+        return ("\n\n".join("**" + label + "**　" + md_text(value) for label, value in entries),
+                '<div class="insights">' + ''.join('<div><h3>' + label + '</h3><p>' + cell(value) +
+                                                 '</p></div>' for label, value in entries) + '</div>')
+    return md_text(text), '<p>' + cell(text) + '</p>'
+
+
+def render(root, stage, data, record, sample=False):
     title = data["报告标题"]
-    meta = [Path(root).name, "%02d / 05  %s" % (STAGE_IDS.index(stage) + 1, STAGE_NAMES[stage])]
+    meta = [Path(root).name, STAGE_NAMES[stage]]
     if record.get("completed_at") is not None:
         dt = datetime.fromtimestamp(record["completed_at"], timezone.utc).astimezone()
         meta.append(dt.isoformat(timespec="seconds"))
     subtitle = "　·　".join(meta)
     config_md, config_html = settings_tables(stage, data.get("settings"))
-    md = ["# " + md_text(title), md_text(subtitle), "## 本次执行参数", config_md]
-    body = ['<header><small>风控建模</small><h1>%s</h1><small>%s</small></header>'
-            % (html.escape(title), html.escape(subtitle)),
-            '<section><h2>本次执行参数</h2>' + config_html + '</section>']
-    note = "指标沿用本次结果的单位、精度和明细范围。Top N 仅展示后台返回的条目。"
-    md.append(note)
-    body.append('<p class="note">' + note + '</p>')
+    md = ["# " + md_text(title), md_text(subtitle), "<details><summary>本次执行参数</summary>",
+          config_md, "</details>"]
+    number = STAGE_IDS.index(stage) + 1
+    banner = "模拟数据 · 仅供演示" if sample else "风控建模"
+    body = ['<header><div class="eyebrow"><strong>%s</strong><b>%02d / 05</b></div>'
+            '<h1>%s</h1><small>%s</small></header>' % (banner, number, cell(title), cell(subtitle)),
+            '<details class="trace"><summary>本次执行参数</summary>' + config_html + '</details>']
+    data = display_data(data)
     order = ("报告说明",) + SECTIONS[stage] + tuple(data)
+    if stage == "model_eval" and not data.get("分箱排序") and not data.get("分箱说明"):
+        data["分箱说明"] = "本次结果未提供可用的各集分箱计数，无法展示累计 Lift。"
     for key in dict.fromkeys(order):
         if key in ("报告标题", "settings") or key not in data:
             continue
+        value = data[key]
+        if key == "报告说明":
+            md.append(md_text(value))
+            body.append('<p class="note">' + cell(value) + '</p>')
+            continue
         label = "验证集模型排名（leaderboard）" if key == "leaderboard" else key
-        md.extend(["## " + md_text(label), markdown(data[key], 3)])
-        body.append('<section><h2>%s</h2>%s</section>' %
-                    (html.escape(label), html_body(data[key], 3, (key,))))
-    analysis = record.get("ai_analysis")
-    if analysis:
-        md.extend(["## " + AI_TITLE, md_text(analysis)])
-        body.append('<section class="ai"><h2>%s</h2><p>%s</p></section>' % (AI_TITLE, html.escape(analysis)))
-    links = files(root, stage, record)
-    md.extend(["## 结果与明细文件", "\n".join("- [%s](%s)" % (md_text(label), url) for url, label in links)])
-    body.append('<section><h2>结果与明细文件</h2><ul>' +
-                ''.join('<li><a href="%s">%s</a></li>' % (url, html.escape(label)) for url, label in links) +
-                '</ul></section>')
+        if key == "分箱排序" and isinstance(value, dict):
+            text, content = ranking_views(value)
+        else:
+            text, content = markdown(value, 3), html_body(value, 3, (key,))
+        md.extend(["## " + md_text(label), text])
+        if key == "评估数据集":
+            body.append('<p class="note">主评估集 · ' + cell(value) + '</p>')
+        else:
+            body.append('<section><h2>%s</h2>%s</section>' % (cell(label), content))
+    if record.get("ai_analysis"):
+        text, content = analysis_views(record["ai_analysis"])
+        md.extend(["## " + AI_TITLE, text])
+        body.append('<section class="ai"><h2>%s</h2>%s</section>' % (AI_TITLE, content))
+    count, text, content = file_views(root, stage, record, sample)
+    summary = '<summary>结果与明细文件 · %d 份</summary>' % count
+    md.extend(["<details>" + summary, text, "</details>"])
+    body.append('<details class="trace">' + summary + content + '</details>')
     page = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width,initial-scale=1"><title>' + html.escape(title) +
+            '<meta name="viewport" content="width=device-width,initial-scale=1"><title>' + cell(title) +
             '</title><style>' + STYLE + '</style></head><body><main>' + "".join(body) + '</main></body></html>')
     return {"md": "\n\n".join(md) + "\n", "html": page}
 

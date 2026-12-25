@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>风控建模操作手册 · AIWork</title>
+<style>
+:root{--ink:#102e46;--muted:#4b6478;--teal:#006d65;--mint:#e6f6f3;--line:#dbe5eb;--paper:#f2f6f8}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{scroll-padding-top:89px}
+body{margin:0;background:var(--paper);font:15px/1.78 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink)}
+a{text-decoration:none;color:var(--teal)}
+h1,h2,h3,p{margin:0}
+p+p{margin-top:.55em}
+h2{font-size:22px;letter-spacing:.01em;line-height:1.5;margin-bottom:12px;display:flex;align-items:center;gap:12px}
+h3{font-size:16px;margin:18px 0 5px}
+code{font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;color:#1d526d;overflow-wrap:anywhere}
+button,input{font:inherit}
+button{cursor:pointer;border:0;background:none;color:var(--teal);font-weight:600}
+:focus-visible{outline:3px solid #15998d;outline-offset:3px}
+.frame{max-width:1240px;padding:0 34px;margin:auto;display:grid;grid-template-columns:216px minmax(0,1fr);gap:36px;align-items:start}
+aside{position:sticky;top:0;padding:25px 0}
+.brand{display:flex;align-items:center;gap:12px;color:var(--ink);line-height:1.5;margin:0 0 35px 7px}
+.brand strong{display:block;font-size:18px}
+.brand small,.label,footer{color:var(--muted);font-size:12px;letter-spacing:.08em}
+.label{margin:23px 12px 10px;display:block}
+nav a{color:var(--muted);display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:9px;margin-bottom:3px}
+nav a:hover,nav a[aria-current]{background:#d9efeb;color:#005b57}
+nav a[aria-current]{font-weight:650}
+nav b{font:12px ui-monospace,monospace;color:var(--teal)}
+aside footer{margin:28px 12px 0;border-top:1px solid var(--line);padding-top:18px}
+main{padding-bottom:36px}
+.search{display:flex;gap:12px;align-items:center;position:sticky;top:0;z-index:2;padding:16px 0;background:var(--paper)}
+.search label{flex:1;display:flex;align-items:center;gap:11px;background:white;border:1px solid #d1dfe7;border-radius:11px;padding:10px 14px;min-width:0;color:var(--muted)}
+.search label:focus-within{border-color:var(--teal);box-shadow:0 0 0 3px #d9efeb}
+.search input{width:100%;min-width:0;border:0;font-size:14px;line-height:1.7;outline:none;color:var(--ink)}
+.search button{font-size:13px;white-space:nowrap}
+#count{color:var(--muted);font-size:13px}
+#count:not(:empty){padding:0 0 16px}
+header{position:relative;overflow:hidden;background:linear-gradient(110deg,#102d45,#143d54 55%,#0d525d);color:white;border-radius:18px;padding:39px 36px;isolation:isolate}
+header svg{position:absolute;right:-5px;bottom:0;width:46%;z-index:-1}
+header .label{color:#84e7d4;margin:0 0 12px;font-weight:600;letter-spacing:.12em}
+h1{text-wrap:balance;font-size:clamp(28px,3vw,38px);line-height:1.28;letter-spacing:.035em;margin:0 0 14px}
+header p{max-width:54%;color:#d8ebf1}
+header a{display:inline-flex;align-items:center;gap:22px;border:1px solid #638d9f;border-radius:8px;color:white;padding:6px 15px;margin-top:20px;font-size:14px}
+header a:hover{background:#ffffff19}
+section{background:white;padding:28px 32px;border:1px solid var(--line);border-radius:16px;margin-top:17px;overflow-wrap:anywhere}
+h2 b{display:grid;place-content:center;color:var(--teal);background:var(--mint);width:35px;height:35px;border-radius:10px;font:600 16px ui-monospace,monospace}
+.path,.columns{display:grid;gap:15px;grid-template-columns:repeat(3,minmax(0,1fr));margin:16px 0 21px}
+.path div,.columns div{border-top:2px solid #9ed9d0;padding-top:10px}
+.path span,.columns span{display:block;color:var(--muted);font-size:14px;margin-top:4px}
+.prompt{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;margin:13px 0;background:#f1f7fa;border-radius:10px}
+.prompt button{display:inline-flex;align-items:center;gap:6px;flex:none;border:1px solid #c8e2df;border-radius:7px;background:white;font-size:13px;padding:4px 11px}
+.prompt button:hover{background:var(--mint)}
+.note,.output{font-size:14px;color:var(--muted);margin-top:12px}
+.output strong{color:var(--teal);margin-right:9px}
+.note{padding:4px 12px;border-left:3px solid #fac563}
+table{border-collapse:collapse;text-align:left;width:100%;font-size:14px;margin:12px 0}
+th,td{padding:9px 13px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+th{font-weight:600}
+thead{color:#476377;background:#f1f5f8;font-size:13px}
+details{border-top:1px solid var(--line);margin-top:15px}
+details+details{margin-top:0}
+summary{font-weight:600;cursor:pointer;display:flex;align-items:center;gap:10px;padding:13px 2px;list-style:none;color:#164661}
+summary::-webkit-details-marker{display:none}
+summary::after{content:'＋';font-size:17px;color:var(--teal);margin-left:auto}
+details[open]>summary::after{content:'−'}
+summary small{font-size:12px;color:var(--teal);font-weight:500;border-radius:11px;background:var(--mint);padding:0 9px}
+details p{color:var(--muted);padding:0 0 14px}
+.params table{table-layout:fixed;margin-top:0}
+.params thead th:first-child{width:38%}
+.params thead th:nth-child(2){width:26%}
+.params th code{display:block;color:var(--muted);font-size:12px;white-space:normal}
+.params td code{white-space:pre-wrap}
+.params td:last-child{color:var(--muted)}
+main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
+#status{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;z-index:5;border-radius:12px;font-size:14px}
+#status:not(:empty){padding:10px 18px}
+@media(max-width:920px){
+ .frame{display:block;padding:0 22px}
+ aside{position:static;padding:18px 0 0}
+ .brand{margin:0 0 13px}
+ nav{display:flex;overflow-x:auto;white-space:nowrap;gap:2px}
+ nav a{font-size:14px;padding:7px 11px;gap:6px}
+ aside footer,nav .label{display:none}
+}
+@media(max-width:640px){
+ .frame{padding:0 13px}
+ .search{padding:12px 0}
+ header,section{padding:22px 18px;border-radius:14px}
+ header svg{opacity:.20;width:65%}
+ h1{font-size:clamp(21px,6.4vw,28px)}
+ header p{max-width:100%}
+ body{font-size:14px}
+ h2{font-size:20px}
+ .path,.columns{grid-template-columns:1fr;gap:10px;margin-top:10px}
+ .path div,.columns div{padding:0 0 0 10px;border-top:0;border-left:2px solid #9ed9d0}
+ .prompt{padding:10px;gap:8px;flex-wrap:wrap}
+ .prompt button{margin-left:auto}
+ th,td{padding:8px 6px;font-size:13px}
+ .params thead{display:none}
+ .params table,.params tbody,.params tr,.params td,.params th{display:block}
+ .params tr{padding:9px 5px;border-bottom:1px solid var(--line)}
+ .params td,.params th{border:0;padding:2px}
+ .params td:nth-child(2)::before{content:"默认值  ";color:var(--muted)}
+}
+</style>
+</head>
+<body>
+<div class="frame">
+<aside>
+<a class="brand" href="#home">
+<svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#153b52"/><path d="M11 28V22M20 28V17M29 28V11" stroke="#85e6d4" stroke-width="5" stroke-linecap="round"/></svg>
+<span><strong>风控建模</strong><small>AIWork · 操作手册</small></span></a>
+<nav aria-label="章节导航">
+<a href="#home" aria-current="location">快速开始</a>
+<a href="#data">准备数据</a>
+<span class="label">建模环节</span>
+<a href="#quality"><b>01</b>数据质量分析</a>
+<a href="#split"><b>02</b>数据清洗与切分</a>
+<a href="#features"><b>03</b>特征筛选</a>
+<a href="#train"><b>04</b>模型训练</a>
+<a href="#evaluate"><b>05</b>模型评估</a>
+<span class="label">使用帮助</span>
+<a href="#help">报告与常见问题</a>
+</nav>
+<footer>离线可读 · 无需联网</footer>
+</aside>
+<main>
+<div class="search" role="search">
+<label><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+<input id="search" aria-label="搜索手册" type="search" placeholder="搜索步骤或参数，如 缺失率、IV"></label>
+<button type="button" id="reset" hidden>清除搜索</button>
+</div>
+<div id="count" role="status"></div>
+<header id="home">
+<svg viewBox="0 0 390 250" aria-hidden="true" fill="none">
+<defs><pattern id="dot" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#c0fff0" opacity=".22"/></pattern>
+<linearGradient id="bars" x2="0" y2="1"><stop stop-color="#8df3dc" stop-opacity=".67"/><stop offset="1" stop-color="#66d5cb" stop-opacity="0"/></linearGradient></defs>
+<rect x="30" width="360" height="250" fill="url(#dot)"/>
+<g fill="url(#bars)"><rect x="60" y="188" width="30" height="62" rx="5"/><rect x="106" y="151" width="30" height="99" rx="5"/><rect x="152" y="105" width="30" height="145" rx="5"/><rect x="198" y="70" width="30" height="180" rx="5"/><rect x="244" y="99" width="30" height="151" rx="5"/><rect x="290" y="138" width="30" height="112" rx="5"/><rect x="336" y="162" width="30" height="88" rx="5"/></g>
+<path d="M4 98 C100 105 97 136 165 147 S271 195 390 201" stroke="#fff" stroke-width="2.5"/>
+<g stroke="white" stroke-width="2" fill="#119992"><circle cx="75" cy="113" r="5"/><circle cx="165" cy="147" r="5"/><circle cx="260" cy="175" r="5"/><circle cx="351" cy="198" r="5"/></g>
+</svg>
+<div class="label">AIWork　/　风控二分类</div>
+<h1>第一次建模，<span style="white-space:nowrap">从哪里开始？</span></h1>
+<p>先检查数据，再决定如何切分样本、筛选特征、训练和评估模型。用自然语言描述目标，每完成一个环节就能看到一份报告。</p>
+<a href="#data">查看数据要求 <span aria-hidden="true">↓</span></a>
+</header>
+<section id="start">
+<h2>在对话里开始</h2>
+<div class="path">
+<div><strong>1　选定项目</strong><span>引用建模 Skill，说明新建或继续哪个项目。只问用法不会启动沙箱。</span></div>
+<div><strong>2　核对需求</strong><span>准备数据，指定要做的环节。检查项目、默认值、本次执行值和重跑影响。</span></div>
+<div><strong>3　确认执行</strong><span>确认后按清单顺序执行。多个环节一次确认，逐步查看结果。若要中止，可要求停止任务。</span></div>
+</div>
+<p><strong>新建或继续项目，可以这样说</strong></p>
+<div class="prompt"><span>新建“消费贷测试”项目。我准备上传数据，先做数据质量分析，再根据结果给出切分建议。</span></div>
+<div class="prompt"><span>继续“消费贷测试”项目，只查看已完成的环节和下一步建议。</span></div>
+<p class="note">把示例中的项目名换成自己的。复制示例或回复建议序号只表示提出需求。确认创建、上传文件与确认执行是不同操作。</p>
+</section>
+<section id="data">
+<h2>准备数据</h2>
+<p>将主数据命名为 <code>data.csv</code>、<code>data.parquet</code> 或 <code>data.feather</code>，同一项目只放一种。通过聊天附件或客户端支持的文件路径指定来源，核对目标项目的 <code>data/</code> 目录。</p>
+<table><thead><tr><th>必备列</th><th>含义</th><th>示例</th></tr></thead><tbody>
+<tr><th scope="row"><code>id</code></th><td>样本标识</td><td>A001</td></tr>
+<tr><th scope="row"><code>date</code></th><td>样本日期，8 位年月日</td><td>20250101</td></tr>
+<tr><th scope="row"><code>label</code></th><td>二分类标签，1 为坏样本，0 为好样本</td><td>1</td></tr>
+<tr><th scope="row"><code>channel</code></th><td>渠道名称</td><td>APP</td></tr>
+</tbody></table>
+<p>其余列放候选特征。外部验证数据可命名为 <code>oot_main.csv</code> 等 <code>oot_*</code> 文件，保持字段一致。若要显示中文特征名，可一并提供 <code>feature_dict.csv</code>，用 <code>Feature</code> 存原始列名，<code>feature_cn</code> 存对应中文名，每个特征一行。</p>
+<div class="prompt"><span>把附件上传到当前项目，遇到同名文件先停。只准备数据，暂不建模。</span></div>
+</section>
+<section id="quality">
+<h2><b>01</b>数据质量分析</h2>
+<p>先看样本量、日期覆盖和标签分布。关注高缺失特征，以及不同月份、渠道的违约率差异。若发现标签方向错误，先核实数据再切分。</p>
+<div class="prompt"><span>仅做数据质量分析，保留默认缺失标记，再把数值和文本形式的 -8888 都算作缺失。</span></div>
+<p class="output"><strong>看报告</strong>样本概况、缺失率前 10 名、渠道与月度表现。Excel 和统计 CSV 可以分别关闭，仍保留环节摘要。</p>
+<!-- data_analysis 开始 -->
+<details class="params"><summary>可调整参数<small>3 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
+<tr><th scope="row">缺失值标记<code>missing_list</code></th><td><code>[-9999, -9998, -9997, -9996, &quot; &quot;, &quot;-9999&quot;, &quot;-9998&quot;, &quot;-9997&quot;, &quot;-9996&quot;]</code></td><td>非空列表，保留所需数值和文本标记</td></tr>
+<tr><th scope="row">是否生成数据质量 Excel<code>gen_data_quality_report</code></th><td><code>true</code></td><td>开启或关闭</td></tr>
+<tr><th scope="row">是否保存统计 CSV<code>save_data_quality_output</code></th><td><code>true</code></td><td>开启或关闭</td></tr>
+</tbody></table></details>
+<!-- data_analysis 结束 -->
+</section>
+<section id="split">
+<h2><b>02</b>数据清洗与切分</h2>
+<p>质量分析通过后，可保留指定渠道，设置缺失填充值，再选择如何划分训练与测试样本。</p>
+<div class="columns">
+<div><strong>按日期顺序</strong><span>默认按时间排序，较晚的 20% 留作测试。</span></div>
+<div><strong>按日期范围</strong><span>给出训练与测试的起止日期。两端都包含，区间不能重叠。</span></div>
+<div><strong>随机切分</strong><span>指定测试占比和随机种子，便于重复核对。</span></div>
+</div>
+<div class="prompt"><span>按日期顺序切分数据，最后 25% 作为测试集，其他参数默认。</span></div>
+<p class="output"><strong>看报告</strong>清洗前后样本量、各集日期和月度坏率，以及计算稳定性指标 PSI 时实际使用的数据集。</p>
+<p class="note">模板日期仅在按日期范围切分时使用，须按本项目数据指定。<code>oot_split_range</code> 划出的是主数据测试集。若有外部 <code>oot_main</code>，优先用它计算 PSI，否则通常沿用测试集，也可为日期切分单独指定 PSI 区间。</p>
+<!-- data_clean_split 开始 -->
+<details class="params"><summary>可调整参数<small>8 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
+<tr><th scope="row">训练集时间范围<code>train_split_range</code></th><td><code>[20230401, 20240228]</code></td><td>起止日期，均包含，按年月日写 8 位数字</td></tr>
+<tr><th scope="row">主数据测试集时间范围<code>oot_split_range</code></th><td><code>[20240301, 20240331]</code></td><td>起止日期，均包含，按年月日写 8 位数字</td></tr>
+<tr><th scope="row">PSI数据集时间范围<code>psi_split_range</code></th><td><code>[20240301, 20240331]</code></td><td>起止日期，均包含，按年月日写 8 位数字</td></tr>
+<tr><th scope="row">保留渠道<code>channel_keep_list</code></th><td><code>[]</code></td><td>名称列表，需与原数据完全一致</td></tr>
+<tr><th scope="row">缺失值填充值<code>fill_val</code></th><td><code>-9999</code></td><td>整数</td></tr>
+<tr><th scope="row">切分方式<code>split_method</code></th><td><code>&quot;date_proportion&quot;</code></td><td>date_range / date_proportion / random</td></tr>
+<tr><th scope="row">测试集占比<code>test_size</code></th><td><code>0.2</code></td><td>数值，＞0 且 ＜1</td></tr>
+<tr><th scope="row">随机种子<code>random_state</code></th><td><code>42</code></td><td>整数</td></tr>
+</tbody></table></details>
+<!-- data_clean_split 结束 -->
+</section>
+<section id="features">
+<h2><b>03</b>特征筛选</h2>
+<p>在清洗和切分完成后，按区分能力（IV）、分布稳定性（PSI）、缺失率和数值特征相关性筛选。可选 Null Importance，也可明确给出人工名单。</p>
+<div class="prompt"><span>仅筛选特征，将 IV 阈值设为 0.05、PSI 阈值设为 0.1，其余使用默认值。</span></div>
+<p class="output"><strong>看报告</strong>每一步剩余特征数、入选情况和 IV 前 10 名。IV 反映单个特征的区分能力，训练后的特征重要性另看第 4 步。</p>
+<p class="note">非空人工名单会替代常规筛选。列名要完整，不含四个必备列。Top N 只在启用 Null Importance 时适用。</p>
+<!-- feature_select 开始 -->
+<details class="params"><summary>可调整参数<small>7 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
+<tr><th scope="row">IV阈值<code>iv_thresh</code></th><td><code>0.02</code></td><td>数值，≥0 且 ≤1</td></tr>
+<tr><th scope="row">PSI阈值<code>psi_thresh</code></th><td><code>0.2</code></td><td>数值，≥0 且 ≤1</td></tr>
+<tr><th scope="row">缺失率阈值<code>miss_thresh</code></th><td><code>0.9</code></td><td>数值，≥0 且 ≤1</td></tr>
+<tr><th scope="row">相关性阈值<code>corr_thresh</code></th><td><code>0.8</code></td><td>数值，≥0 且 ≤1</td></tr>
+<tr><th scope="row">是否启用Null Importance<code>use_null_importance</code></th><td><code>false</code></td><td>开启或关闭</td></tr>
+<tr><th scope="row">Null Importance保留Top N<code>top_n</code></th><td><code>500</code></td><td>整数，≥1</td></tr>
+<tr><th scope="row">人工指定特征<code>user_feature_list</code></th><td><code>[]</code></td><td>名称列表，需与原数据完全一致</td></tr>
+</tbody></table></details>
+<!-- feature_select 结束 -->
+</section>
+<section id="train">
+<h2><b>04</b>模型训练</h2>
+<p>有有效入选特征后，选择一种算法。只要求训练时不会自动启动评估。</p>
+<div class="columns">
+<div><strong>LightGBM</strong><span>默认直接训练。可用 Optuna 寻优，查看各集表现、特征重要性和分箱。</span></div>
+<div><strong>AutoGluon</strong><span>设置训练时间预算，通过排行榜比较模型。后续评估需保存模型。</span></div>
+<div><strong>LR 评分卡</strong><span>可改分箱方法、细筛阈值、回归准则和分数刻度，查看分箱与评分明细。</span></div>
+</div>
+<div class="prompt"><span>只训练 LightGBM，关闭寻优，树的数量设为 50，其他参数默认。</span></div>
+<div class="prompt"><span>训练 AutoGluon，时间预算 600 秒，保存模型以便后续评估。</span></div>
+<div class="prompt"><span>训练 LR 评分卡，采用等频分箱，按 AIC 做逐步回归。</span></div>
+<p class="output"><strong>看报告</strong>LightGBM 按全模型分裂总次数计算重要性占比，展示前 15 名，并在有明细时展示前两名的样本数和坏率。优先使用中文特征名。</p>
+<details><summary>什么时候使用寻优参数？</summary>
+<p>仅适用于开启寻优的 LightGBM。单目标指定 1 项，多目标指定 2 至 3 项。数据集选 test 或已有外部 OOT，未指定时使用程序默认目标。搜索参数可给固定值、上下界或上下界加正步长。直接训练与寻优的树数分开设置。</p>
+<p>试验约束检查训练 KS 减测试 KS 的差值。最终选解优先用 oot_main，否则用 test。无合格候选时可能回退，阈值不能保证最终模型一定满足。参与选解的样本不能再当作从未使用的独立验证样本。</p>
+<div class="prompt"><span>训练 LightGBM，开启单目标寻优，目标是测试集 KS，尝试 5 次。</span></div>
+</details>
+<!-- model_train 开始 -->
+<details class="params"><summary>通用参数<small>6 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
+<tr><th scope="row">模型算法<code>model_select</code></th><td><code>&quot;LightGBM&quot;</code></td><td>LightGBM / AutoGluon / LrScorecard</td></tr>
+<tr><th scope="row">寻优次数<code>n_trials</code></th><td><code>10</code></td><td>整数，≥1</td></tr>
+<tr><th scope="row">训练/测试KS差值上限<code>ks_gap_threshold</code></th><td><code>1.0</code></td><td>数值，≥0 且 ≤1</td></tr>
+<tr><th scope="row">是否超参寻优<code>run_hpo</code></th><td><code>false</code></td><td>开启或关闭</td></tr>
+<tr><th scope="row">寻优模式<code>optimization_mode</code></th><td><code>&quot;multi&quot;</code></td><td>single / multi</td></tr>
+<tr><th scope="row">寻优目标<code>optimization_targets</code></th><td><code>[]</code></td><td>数据集与指标配对，可选 ks、lift_head10、lift_tail10</td></tr>
+</tbody></table></details>
+<details class="params"><summary>AutoGluon参数<small>2 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
+<tr><th scope="row">AutoGluon时间限制(秒)<code>autogluon_params.autogluon_time_limit</code></th><td><code>300</code></td><td>整数，≥1</td></tr>
+<tr><th scope="row">是否保存AutoGluon模型文件<code>autogluon_params.save_autogluon_predictor</code></th><td><code>true</code></td><td>开启或关闭</td></tr>
+</tbody></table></details>
+<details class="params"><summary>评分卡参数<small>5 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
+<tr><th scope="row">分箱方法<code>lr_scorecard_params.binning_method</code></th><td><code>&quot;chi&quot;</code></td><td>chi / dt / quantile / step</td></tr>
+<tr><th scope="row">人工分箱规则<code>lr_scorecard_params.adj_rules</code></th><td><code>{}</code></td><td>按特征名给出完整规则，整体替换</td></tr>
+<tr><th scope="row">细筛相关性阈值<code>lr_scorecard_params.fine_selection_corr</code></th><td><code>0.6</code></td><td>数值，＞0 且 ≤1</td></tr>
+<tr><th scope="row">逐步回归准则<code>lr_scorecard_params.stepwise_criterion</code></th><td><code>&quot;aic&quot;</code></td><td>aic / bic</td></tr>
+<tr><th scope="row">分数刻度<code>lr_scorecard_params.score_scale</code></th><td><code>{&quot;base_score&quot;: 500, &quot;pdo&quot;: 30, &quot;base_odds&quot;: 20}</code></td><td>可改基准分、PDO、基准赔率，后两者须为正</td></tr>
+</tbody></table></details>
+<details class="params"><summary>LightGBM参数<small>16 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
+<tr><th scope="row">随机种子<code>lightgbm_params.random_state</code></th><td><code>42</code></td><td>整数</td></tr>
+<tr><th scope="row">CPU线程数<code>lightgbm_params.n_jobs</code></th><td><code>16</code></td><td>整数，≥1，也可取 -1</td></tr>
+<tr><th scope="row">最小分割增益<code>lightgbm_params.min_split_gain</code></th><td><code>0</code></td><td>整数，≥0</td></tr>
+<tr><th scope="row">学习率<code>lightgbm_params.learning_rate</code></th><td><code>0.033</code></td><td>数值，＞0 且 ≤1</td></tr>
+<tr><th scope="row">每棵树最大叶子数<code>lightgbm_params.num_leaves</code></th><td><code>11</code></td><td>整数，≥2</td></tr>
+<tr><th scope="row">最大分箱数<code>lightgbm_params.max_bin</code></th><td><code>108</code></td><td>整数，≥2</td></tr>
+<tr><th scope="row">叶节点最少样本数<code>lightgbm_params.min_child_samples</code></th><td><code>20</code></td><td>整数，≥1</td></tr>
+<tr><th scope="row">L1正则<code>lightgbm_params.reg_alpha</code></th><td><code>5.0</code></td><td>数值，≥0</td></tr>
+<tr><th scope="row">L2正则<code>lightgbm_params.reg_lambda</code></th><td><code>125.0</code></td><td>数值，≥0</td></tr>
+<tr><th scope="row">样本采样比例<code>lightgbm_params.subsample</code></th><td><code>0.539</code></td><td>数值，＞0 且 ≤1</td></tr>
+<tr><th scope="row">子采样频率<code>lightgbm_params.subsample_freq</code></th><td><code>2</code></td><td>整数，≥0</td></tr>
+<tr><th scope="row">特征采样比例<code>lightgbm_params.colsample_bytree</code></th><td><code>0.229</code></td><td>数值，＞0 且 ≤1</td></tr>
+<tr><th scope="row">叶节点最小权重和<code>lightgbm_params.min_child_weight</code></th><td><code>17.0</code></td><td>数值，≥0</td></tr>
+<tr><th scope="row">正负样本权重比<code>lightgbm_params.scale_pos_weight</code></th><td><code>1.0</code></td><td>数值，＞0</td></tr>
+<tr><th scope="row">树的数量<code>lightgbm_params.n_estimators</code></th><td><code>5</code></td><td>整数，≥1</td></tr>
+<tr><th scope="row">最大深度<code>lightgbm_params.max_depth</code></th><td><code>-1</code></td><td>整数，≥1，也可取 -1</td></tr>
+</tbody></table></details>
+<details class="params"><summary>寻优搜索范围<small>14 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
+<tr><th scope="row">最小分割增益范围<code>hpo_params.min_split_gain</code></th><td><code>[0, 10, 1]</code></td><td>整数范围，≥0</td></tr>
+<tr><th scope="row">学习率范围<code>hpo_params.learning_rate</code></th><td><code>[0.03, 0.2]</code></td><td>数值范围，＞0 且 ≤1</td></tr>
+<tr><th scope="row">叶子数范围<code>hpo_params.num_leaves</code></th><td><code>[8, 60]</code></td><td>整数范围，≥2</td></tr>
+<tr><th scope="row">最大分箱数范围<code>hpo_params.max_bin</code></th><td><code>[20, 350]</code></td><td>整数范围，≥2</td></tr>
+<tr><th scope="row">叶节点最少样本数范围<code>hpo_params.min_child_samples</code></th><td><code>[20, 100, 10]</code></td><td>整数范围，≥1</td></tr>
+<tr><th scope="row">L1正则范围<code>hpo_params.reg_alpha</code></th><td><code>[0, 20.0]</code></td><td>数值范围，≥0</td></tr>
+<tr><th scope="row">L2正则范围<code>hpo_params.reg_lambda</code></th><td><code>[0, 200.0, 5]</code></td><td>数值范围，≥0</td></tr>
+<tr><th scope="row">样本采样比例范围<code>hpo_params.subsample</code></th><td><code>[0.2, 1.0]</code></td><td>数值范围，＞0 且 ≤1</td></tr>
+<tr><th scope="row">特征采样比例范围<code>hpo_params.colsample_bytree</code></th><td><code>[0.2, 1.0]</code></td><td>数值范围，＞0 且 ≤1</td></tr>
+<tr><th scope="row">子采样频率范围<code>hpo_params.subsample_freq</code></th><td><code>[1, 10]</code></td><td>整数范围，≥0</td></tr>
+<tr><th scope="row">叶节点最小权重和范围<code>hpo_params.min_child_weight</code></th><td><code>[1.0, 20.0, 0.5]</code></td><td>数值范围，≥0</td></tr>
+<tr><th scope="row">树的数量范围<code>hpo_params.n_estimators</code></th><td><code>[500]</code></td><td>整数范围，≥1</td></tr>
+<tr><th scope="row">最大深度范围<code>hpo_params.max_depth</code></th><td><code>[-1, -1]</code></td><td>整数范围，≥1，也可取 -1</td></tr>
+<tr><th scope="row">正负样本权重比范围<code>hpo_params.scale_pos_weight</code></th><td><code>[1.0, 1.0, 0.1]</code></td><td>数值范围，＞0</td></tr>
+</tbody></table></details>
+<!-- model_train 结束 -->
+</section>
+<section id="evaluate">
+<h2><b>05</b>模型评估</h2>
+<p>默认评估本项目刚训练的模型。先用 AUC、KS 比较区分能力，再看 PSI 和分箱排序。选择 AutoGluon 的指定模型时，请提供本轮排行榜里的完整名称。</p>
+<div class="prompt"><span>评估刚训练的 LightGBM，按风险等频分 10 箱，转分使用默认参数，不生成评估 Excel。</span></div>
+<p class="output"><strong>看排序</strong>对话合并各独立数据集的坏率与累计 Lift。各集按风险从高到低独立分箱，同一箱号的边界可能不同。累计 Lift 为前若干箱累计坏率除以该集整体坏率。渠道明细可按需询问。</p>
+<p class="output"><strong>看转分</strong>主评估集优先使用 oot_main，否则用 test。用 p0、pdo、theta 转换分数，按 cut_points 查看各段样本占比和坏率。切点留空时自动划分，和风险排序的分箱数分别设置。</p>
+<div class="prompt"><span>只查看已有评估结果中测试集 APP 渠道的分箱排序，不重新运行。</span></div>
+<p class="note">LightGBM 默认生成评估 Excel，会额外拟合一次做复现验证，不替换训练模型。关闭该开关可跳过这次拟合。LR 评分卡复用训练报告，调整分箱或评分刻度请回到训练环节。</p>
+<!-- model_eval 开始 -->
+<details class="params"><summary>可调整参数<small>9 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
+<tr><th scope="row">评估模型类型<code>eval_model_type</code></th><td><code>null</code></td><td>LightGBM / AutoGluon / LrScorecard，可留空</td></tr>
+<tr><th scope="row">AutoGluon评估模型名<code>eval_model_name</code></th><td><code>null</code></td><td>本次排名中的完整模型名，可留空</td></tr>
+<tr><th scope="row">Lift分箱数<code>bin_num_lift</code></th><td><code>10</code></td><td>整数，≥2</td></tr>
+<tr><th scope="row">PDO(赔率翻倍分数)<code>pdo</code></th><td><code>91</code></td><td>整数，＞0</td></tr>
+<tr><th scope="row">转分参数 theta<code>theta</code></th><td><code>8.6</code></td><td>数值，＞0</td></tr>
+<tr><th scope="row">基准分(p0)<code>p0</code></th><td><code>410</code></td><td>整数</td></tr>
+<tr><th scope="row">分数切分点<code>cut_points</code></th><td><code>[]</code></td><td>升序不重复的分数切点，留空自动划分</td></tr>
+<tr><th scope="row">是否生成评估 Excel<code>gen_eval_report</code></th><td><code>true</code></td><td>开启或关闭</td></tr>
+<tr><th scope="row">是否保存评估 CSV<code>save_eval_output</code></th><td><code>true</code></td><td>开启或关闭</td></tr>
+</tbody></table></details>
+<!-- model_eval 结束 -->
+</section>
+<section id="help">
+<h2>报告与常见问题</h2>
+<details open><summary>如何拿到完整报告和参数？</summary>
+<p>对话中逐环节看结果，AI 分析仅供参考。沙箱项目的 <code>results/</code> 下保留 JSON、Markdown 和离线 HTML。展开 HTML 参数区和文件区可查详细记录。文件按需下载，模型能否上线还须单独验证。</p>
+<div class="prompt"><span>查看本次评估的完整参数和文件清单，再只下载该环节的 HTML。</span></div>
+</details>
+<details><summary>这次只调缺失率，上次修改的 IV 还有效吗？</summary>
+<p>同一份待确认需求可以反复修改。每次独立执行都从该环节模板开始，只调缺失率时，IV 和 PSI 恢复默认。若想继续使用之前的值，请在本次需求里明确列出。只预览或取消不会写入配置。</p>
+</details>
+<details><summary>可以一次跑完几个环节吗？</summary>
+<p>可以。先检查前置结果，再核对一次完整清单。重跑会替换该环节原产物，并使相关下游结果过期。若想保留旧结果，可使用新项目重新准备数据。</p>
+<div class="prompt"><span>在已完成清洗切分的项目中，按默认参数依次筛选特征、训练 LightGBM 并评估。</span></div>
+</details>
+<details><summary>断开会话或执行失败后怎么办？</summary>
+<p>说明项目名，先查询状态。仍在运行时接续查看，不重复提交。若仅报告生成失败，可先补报告。已中断的训练不支持从中断点续训。</p>
+</details>
+<details><summary>五个环节以外的分析怎么做？</summary>
+<p>先说明目的、输入和期望输出。已有结果无法满足时，可申请项目自定义脚本。先核对完整代码和读写范围，确认后在当前项目的沙箱内执行，脚本和结果留在项目内。</p>
+</details>
+</section>
+<footer><span>风控建模操作手册 · 参数以本次确认清单为准</span><a href="#home">返回顶部 ↑</a></footer>
+</main>
+</div>
+<div id="status" role="status" aria-live="polite"></div>
+<script>
+const input=document.getElementById('search'),clear=document.getElementById('reset'),count=document.getElementById('count');
+const groups=[...document.querySelectorAll('main>section')],sections=[document.getElementById('home'),...groups];
+const nav=[...document.querySelectorAll('nav a')],panels=[...document.querySelectorAll('details')];
+const normalize=s=>s.toLowerCase().replace(/\s+/g,'');
+let expanded,scrollBefore;
+function search(){
+ const q=normalize(input.value);
+ if(!q&&!expanded)return;
+ if(q&&!expanded){
+   expanded=panels.filter(d=>d.open);
+   scrollBefore=window.scrollY;
+ }
+ const match=node=>normalize(node.textContent).includes(q);
+ clear.hidden=!q;
+ let hits=0;
+ for(const section of sections){
+   section.hidden=!!q&&!match(section);
+   if(!section.hidden)hits++;
+   const heading=section.querySelector('h2');
+   for(const panel of section.querySelectorAll('details')){
+     const inTitle=(heading&&match(heading))||match(panel.querySelector('summary'));
+     panel.hidden=!!q&&!inTitle&&!match(panel);
+     for(const row of panel.querySelectorAll('tbody tr'))row.hidden=!!q&&!inTitle&&!match(row);
+     panel.open=q?!panel.hidden:expanded.includes(panel);
+   }
+ }
+ count.textContent=q?(hits?'找到 '+hits+' 个相关章节，已展开匹配内容。':'未找到匹配项，请尝试中文名称或参数名。'):'';
+ if(!q)expanded=null;
+ window.scrollTo(0,q?0:scrollBefore||0);
+ highlight();
+}
+function reset(){if(expanded){input.value='';search()}}
+input.addEventListener('input',search);
+clear.onclick=()=>{reset();input.focus({preventScroll:true})};
+document.addEventListener('keydown',e=>{if(e.key==='Escape')reset()});
+document.querySelectorAll('a[href^="#"]').forEach(a=>a.addEventListener('click',reset));
+function highlight(){
+ let active='home';
+ for(const node of sections)if(!node.hidden&&node.getBoundingClientRect().top<=106)active=node.id==='start'?'home':node.id;
+ for(const a of nav)if(a.hash==='#'+active)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current');
+}
+window.addEventListener('scroll',highlight,{passive:true});
+const statusNode=document.getElementById('status');
+let timer;
+for(const item of document.querySelectorAll('.prompt')){
+ const source=item.querySelector('span'),button=document.createElement('button');
+ button.type='button';button.textContent='复制示例';
+ button.onclick=async()=>{
+   let copied=false;
+   try{await navigator.clipboard.writeText(source.textContent);copied=true}
+   catch{
+     const selection=getSelection(),range=document.createRange();
+     range.selectNodeContents(source);selection.removeAllRanges();selection.addRange(range);
+     try{copied=document.execCommand('copy')}catch{}
+     if(copied)selection.removeAllRanges();
+   }
+   statusNode.textContent=copied?'已复制，粘贴到 AIWork 对话即可':'示例已选中，请手动复制';
+   clearTimeout(timer);timer=setTimeout(()=>statusNode.textContent='',2600);
+ };
+ item.append(button);
+}
+</script>
+</body>
+</html>

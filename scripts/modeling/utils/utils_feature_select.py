@@ -1073,6 +1073,7 @@ def select_features_func(dev_data, psi_data, config, oot_df=None, input_hashes=N
             
             # 支持类别特征：仅校验特征存在性，不限制数据类型
             use_fea = upload_fea_list
+            selection_counts = [('指定特征清单', len(use_fea))]
 
             # 检查是否需要重新计算统计信息
             need_recalc = True
@@ -1235,6 +1236,13 @@ def select_features_func(dev_data, psi_data, config, oot_df=None, input_hashes=N
                     logger.info(f"After layered Null Importance and KS selection, use_fea counts: {len(use_fea)}")
             else:
                 use_fea = corr_fea
+            selection_counts = [
+                ('候选特征', len(all_fea)),
+                ('IV、PSI 和缺失率筛选', len(filter_fea)),
+                ('相关性筛选', len(corr_fea)),
+            ]
+            if use_null_importance:
+                selection_counts.append(('Null Importance 筛选', len(use_fea)))
             logger.info(f"Final selected feature counts: {len(use_fea)}")
 
         _write_null_importance_config(
@@ -1250,7 +1258,7 @@ def select_features_func(dev_data, psi_data, config, oot_df=None, input_hashes=N
         
         # 生成特征筛选报告
         from utils.generate_json_reports import generate_feature_select_json
-        generate_feature_select_json(dev_data, use_fea, single_var, feature_json_path, base_fea)
+        generate_feature_select_json(dev_data, use_fea, single_var, feature_json_path, base_fea, selection_counts)
         
         print(f"筛选后特征数量: {len(use_fea)}")
         print(f"入模特征为：", use_fea)

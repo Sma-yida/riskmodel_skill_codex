@@ -347,12 +347,14 @@ def data_split_func(orl_data, config, oot_files=None):
         use_oot_main_for_psi = os.path.exists(oot_main_actual)
         
         if use_oot_main_for_psi:
+            psi_source = '复制 OOT_MAIN'
             # 如果存在oot_main，复制为psi（保持相同格式）
             psi_base = os.path.splitext(psi_data_path)[0]
             ext = os.path.splitext(oot_main_actual)[1]
             shutil.copy(oot_main_actual, psi_base + ext)
             print(f"使用 {os.path.basename(oot_main_actual)} 作为 psi 数据集")
         elif psi_df is None:
+            psi_source = '复制 TEST'
             # 如果psi_df为None，说明psi_df等于test_df，复制test数据
             psi_base = os.path.splitext(psi_data_path)[0]
             ext = os.path.splitext(oot_path)[1]
@@ -360,10 +362,13 @@ def data_split_func(orl_data, config, oot_files=None):
             print(f"使用 TEST 数据集作为 psi 数据集")
         else:
             # 只有真正需要单独保存psi_df时才保存
+            psi_source = '独立切分'
             save_data(drop_baseline_optional_cols(psi_df), psi_data_path)
  
         # 构建开发数据集列表：DEV和TEST一定有
         dev_datasets = [(train_df, 'DEV'), (test_df, 'TEST')]
+        if not use_oot_main_for_psi and psi_df is not None:
+            dev_datasets.append((psi_df, 'PSI'))
         
         # 生成数据集分布报告
         df_all = spliter_report(dev_datasets, oot_datasets, date_col, label, dst_rp_path)
@@ -400,7 +405,8 @@ def data_split_func(orl_data, config, oot_files=None):
             channel_col=channel_col,
             date_col=date_col,
             baseline_evaluation_info=baseline_status_info,
-            baseline_metrics_df=baseline_metrics_df
+            baseline_metrics_df=baseline_metrics_df,
+            psi_source=psi_source
         )
         
         return True

@@ -482,10 +482,6 @@ def evaluation_func(dev_df, test_df, psi_df, config, oot_files=None):
             
             df_score = get_sta_groups(df_eval[label], df_eval[score_col], cut_points)
             
-            # 分析：坏率是否单调递减（分数越高，坏率越低）
-            bad_rates = df_score['bad_ration'].tolist()
-            is_bad_rate_monotonic = all(bad_rates[i] >= bad_rates[i+1] for i in range(len(bad_rates)-1))
-
             # 调用并保存图片
             sorting_ability_plot(df_score, 'bad_rate', text='Score Distribution', is_asce=False,save_path=dst_output+'/score_distribution.png')
             
@@ -502,7 +498,6 @@ def evaluation_func(dev_df, test_df, psi_df, config, oot_files=None):
                 'params': f"p0={p0}, pdo={pdo}, theta={theta}",
                 'cut_points': cut_points,
                 'df_score': df_score,
-                'is_bad_rate_monotonic': is_bad_rate_monotonic,
                 'is_num_normal': is_num_normal
             }
             print('步骤6/9: 分数转换完成')
@@ -545,7 +540,15 @@ def evaluation_func(dev_df, test_df, psi_df, config, oot_files=None):
                 print(traceback.format_exc())
             
             # 生成模型评估JSON报告（在分数转换后，包含完整信息）
-            from utils.generate_json_reports import generate_evaluation_json
+            from utils.generate_json_reports import build_ranking_tables, generate_evaluation_json
+            try:
+                ranking = build_ranking_tables(
+                    df_dev, all_predictions, df_psi, settings, prob_col,
+                    eval_dataset_key, lift_res['lift_top_20']
+                )
+            except Exception as exc:
+                print(f"分箱排序明细生成失败，保留其他评估结果：{exc}")
+                ranking = {"分箱说明": {"整体": "分箱排序明细未生成。"}}
             generate_evaluation_json(
                 train_combined_df=train_combined_df,
                 all_eval_results=all_eval_results,
@@ -557,7 +560,8 @@ def evaluation_func(dev_df, test_df, psi_df, config, oot_files=None):
                 date_col=date_col,
                 model_info=model_info,
                 score_transform_result=score_transform_result,
-                psi_details=psi_details
+                psi_details=psi_details,
+                ranking=ranking
             )
             print('步骤7/9: 评估报告JSON生成完成')
             
