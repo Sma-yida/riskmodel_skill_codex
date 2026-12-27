@@ -4,10 +4,10 @@
 
 ## 沙箱程序部署与复用
 
-只在首次操作项目、切换沙箱或更换 Skill 版本时执行。由 `opensandbox-sandbox-manager` 负责服务可用性、创建或复用、就绪、上传和续期。所有远端 `exec` 的 `--cwd` 均为平台实际分配的个人根目录。根目录不明时停止，不套用公共挂载点或推算用户名。无需检查解释器、Java、依赖，也不安装软件。
+只在首次查询或操作项目、切换沙箱或更换 Skill 版本时执行。由 `opensandbox-sandbox-manager` 负责服务可用性、创建或复用、就绪、上传和续期。所有远端 `exec` 的 `--cwd` 均为平台实际分配的个人根目录。根目录不明时停止，不套用公共挂载点或推算用户名。无需检查解释器、Java、依赖，也不安装软件。
 
-1. 就绪后，原样将下面整个命令交给管理技能的 `exec`。本版程序目录固定为个人根目录下的 `.risk-modeling-1.0.0-rc.4-test.2`。这是专用目录，不得当作项目。命令使用复测包内置的 SHA-256 校验程序和模板。校验过的同版目录可直接复用。
-2. 仅当返回 `upload_required` 时，核对安装在 AIWork 的本技能资源 `assets/runtime.zip` 和返回的远端绝对路径 `remote`。由管理技能按其上传规则调用 `upload --sandbox-id "$ID" --local "$LOCAL_SKILL/assets/runtime.zip" --remote "$REMOTE" --mode 600`。确认上传成功后，在同一沙箱和个人根目录再次执行下方原命令。无需上传技能外层 ZIP、重新打包或逐文件检索。宿主只读取技能和传输资源。
+1. 就绪后，原样将下面整个命令交给管理技能的 `exec`。本版程序目录固定为个人根目录下的 `.risk-modeling-1.0.0-rc.4-test.3`。这是专用目录，不得当作项目。命令使用复测包内置的 SHA-256 校验程序和模板。校验过的同版目录可直接复用。
+2. 仅当返回 `upload_required` 时，核对安装在 AIWork 的本技能资源 `assets/runtime.zip` 和返回的远端绝对路径 `remote`。由管理技能按其上传规则调用 `upload --sandbox-id "$ID" --local "$LOCAL_SKILL/assets/runtime.zip" --remote "$REMOTE" --mode 600`。确认上传成功后，在同一沙箱和个人根目录再次执行下方原命令。无需上传技能外层 ZIP、重新打包或逐文件检索。宿主只读取技能、传输文件和展示产物，不在本地运行命令。
 3. 仅在最终退出码为 0 且返回 `ready` 时，以 `skill` 的绝对路径作为后续 `SKILL`。本次会话不再逐环节部署。若资源不可读、上传未获准、校验失败或路径冲突，说明缺项并停止。保留原目录和旧版本，由平台提供该版程序或修复权限后再试。不要覆盖、删除或改用其他版本。
 
 下方两个摘要由构建工具写入。开发源码中若仍有双下划线占位符，应使用构建后的安装包。
@@ -21,10 +21,10 @@ from zipfile import ZipFile
 from io import BytesIO
 import json
 
-archive = "e00f0343a7c0c0923cfc18fe2b9579d603e5d9e044f94aaba301a2c7e2876606"
-content = "180b41e3480577ca88d5b5012ece8a296d0d8311eac00591d9496afbdee0cc51"
+archive = "973fd5e6fd6916c230c6454d46804978ebb07efc9e2456ecf1ea0c58e639fef1"
+content = "3ce32d85545a1c51a258e3a678c1edcc2c2a97c3afcb179796b84e737bfbffca"
 root = Path.cwd()
-dest = root / ".risk-modeling-1.0.0-rc.4-test.2"
+dest = root / ".risk-modeling-1.0.0-rc.4-test.3"
 upload = root / (dest.name + ".zip")
 if root == root.parent or len(archive) != 64 or dest.is_symlink() or upload.is_symlink():
     raise SystemExit("请核对个人根目录、程序路径与安装包")
@@ -59,9 +59,9 @@ PY
 python3 -B "$SKILL/scripts/init_workspace.py" --list
 ```
 
-只检查用户根目录下的一级子目录。判定项目时使用标准目录和五份环节配置的文件名，不遍历业务数据，不另建项目登记表。项目名称就是文件夹名称，不要求用户填写沙箱、会话或任务编号。查询失败时说明原因，不按空目录处理。
+仅引用或建模目标不清时查此清单即可，按[首次指引](first-use.md#首次指引)结束。只检查平台确认的个人根目录下的一级子目录。判定项目时使用标准目录和五份环节配置的文件名，不遍历业务数据，不另建项目登记表。项目名称就是文件夹名称，不要求用户填写沙箱、会话或任务编号。查询失败时说明原因，不按空目录处理。
 
-- `projects` 列出结构完整的项目，选定后再查实际进度。结果为空时直接询问新项目名。有结果时主动提供新建和继续选项，除非用户已明确意图。
+- `projects` 列出结构完整的项目，选定后再查实际进度。空列表只说明暂无完整项目。已要求新建时再补问缺少的名称或数据。用户未选定时提供新建和继续选项，不代选。
 - `incomplete` 中的目录只作为待核实项单列。用户点名的项目缺失或结构不全时先说明，不自动新建、修复或切换项目。
 - `suggested_name` 是未占用的新项目建议名，例如 `riskmodel_work`、`riskmodel_work_2`。普通文件或目录同名也视为占用。新建遇到冲突时更新建议并请用户明确选择。
 
@@ -77,14 +77,14 @@ python3 -B "$SKILL/scripts/init_workspace.py" --new --workdir "$WORK" --check
 python3 -B "$SKILL/scripts/init_workspace.py" --new --workdir "$WORK"
 ```
 
-用户明确要补齐已有目录（包括只放了 `data/` 的目录）时，先用 `init_workspace.py --workdir "$WORK" --check` 预览缺项，确认后去掉 `--check`。该操作补建缺失的目录与模板，不覆盖已有数据、配置或结果。发现记录或配置损坏时报告具体问题，不恢复成默认值。初始化本身不启动建模。
+用户明确要补齐已有目录（包括只放了 `data/` 的目录）时，先用 `init_workspace.py --workdir "$WORK" --check` 预览缺项，确认后去掉 `--check`。该操作补建缺失的目录与模板，不覆盖已有数据、配置或结果。发现记录或配置损坏时报告具体问题，不恢复成默认值。初始化本身不启动建模。明确要新建并上传时可在一份准备清单中核对两项。
 
 | 项目内路径 | 用途 |
 |---|---|
 | `data/` | 主数据 `data.csv` / `data.parquet` / `data.feather`，外部数据 `oot_*`，可选映射表 `mapping/` |
 | `config/` | 五份环节配置。旧 `project.json` 可保留，不从中选择解释器或读取原机器的目录 |
 | `outputs/` | 模型、中间数据和原始报告 |
-| `results/` | 各环节的 JSON、Markdown 和 HTML 报告 |
+| `results/` | 各环节的 JSON、Markdown 和 HTML，按本轮任务与环节隔离的交付成品 |
 | `logs/` | 任务状态 `task.json`、环节执行记录 `stages/`、日志及运行锁 |
 | `custom/` | 按需保存项目自定义脚本和挂接规则，见[项目自定义功能](project-custom.md) |
 
@@ -104,9 +104,10 @@ python3 -B "$SKILL/scripts/run_stage.py" -w "$WORK" --status
 |---|---|
 | 等待正在运行的任务 | `run_stage.py -w "$WORK" --wait --task-id "$TASK_ID" --after "$AFTER" --seconds 30`，每次最多等待 60 秒，不限定训练总时长 |
 | 用户要求停止 | `run_stage.py -w "$WORK" --stop`，随后确认实际状态和锁是否已释放 |
-| 计算完成但报告生成失败 | `make_report.py -w "$WORK" --stage 环节名`，核对报告后接续剩余环节 |
+| 计算完成但报告生成失败 | `make_report.py -w "$WORK" --stage 环节名`，核对原任务后按下方规则交付，再按剩余范围预检 |
+| 已有报告，解读、传输或产物卡失败 | 按[逐步交付与补发](first-use.md#逐步交付与补发)核对送达情况，只补缺项，禁止重跑 |
 
-用启动返回的 `task_id` 或接续时 `--status` 返回的 `task.launch_token` 作为 `TASK_ID`，与沙箱 ID 区分。首次从 `AFTER=0` 开始。依次读取 `ready` 中的 `markdown`，每完成一环节就展示一份报告并记录该环节的分析。已展示后将 `next_after` 作为下一次的 `AFTER`，等待至 `busy=false`，最后一次返回的报告也要处理。长任务按管理技能要求及时续期，任务不匹配时重新核对。项目锁释放后按主指引为已完成的环节统一补入对话中的 AI 分析。分析未保存与建模失败分开说明。
+用启动返回的 `task_id` 或接续时 `--status` 返回的 `task.launch_token` 作为 `TASK_ID`，与沙箱 ID 区分。首轮从 `AFTER=0` 开始，按顺序处理每条 `ready`，即时生成并交付该环节带解读的 HTML。以 `next_after` 续等至 `busy=false`，处理完最后一批再归档。续期不等报告完成，不把序号当作送达证明。任务不匹配先停下核对。
 
 结合 `task.status` 和 `stages.<环节>.state` 判断当前进度。
 

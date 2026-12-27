@@ -1258,7 +1258,11 @@ def select_features_func(dev_data, psi_data, config, oot_df=None, input_hashes=N
         
         # 生成特征筛选报告
         from utils.generate_json_reports import generate_feature_select_json
-        generate_feature_select_json(dev_data, use_fea, single_var, feature_json_path, base_fea, selection_counts)
+        # 仅传递本轮自动筛选已产生的名单，报告不重复计算相关系数或改变筛选结果。
+        review = {} if upload_fea_list else dict(
+            settings=settings, threshold_pass=filter_fea, corr_pass=corr_fea)
+        generate_feature_select_json(dev_data, use_fea, single_var, feature_json_path,
+                                     base_fea, selection_counts, **review)
         
         print(f"筛选后特征数量: {len(use_fea)}")
         print(f"入模特征为：", use_fea)

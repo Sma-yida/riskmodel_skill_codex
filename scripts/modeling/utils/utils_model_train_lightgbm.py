@@ -550,6 +550,9 @@ def train_lgb_with_optuna(X_train, y_train, X_test, y_test, cat_fea, dic_p):
                 for target, direction in zip(optimization_targets, optimization_directions)
             ],
             "selection_dataset": selection_dataset,
+            "selected_trial_number": best_record["trial_number"],
+            "completed_trials": len(all_records),
+            "feasible_trials": sum(record["all_conditions_ok"] for record in all_records),
         }
     else:
         print("=" * 60)

@@ -3,10 +3,13 @@ JSON报告生成模块
 统一管理所有环节的JSON报告生成函数
 """
 
-import os
+import csv
+import hashlib
 import json
 import math
+import os
 import re
+import tempfile
 from pathlib import Path
 import pandas as pd
 import numpy as np
@@ -166,7 +169,7 @@ def generate_data_quality_json(missing_sta, num_sta, cat_sta, dup_sta, con_sta, 
                 "好样本数量": int(overall_stats['good']),
                 "坏样本数量": int(overall_stats['bad']),
                 "灰样本数量": int(overall_stats['grey']),
-                "平均违约率": f"{float(overall_stats['bad_rate']):.1%}"
+                "平均违约率": f"{float(overall_stats['bad_rate']):.2%}"
             }
             
             # 按渠道的违约率
@@ -366,7 +369,7 @@ def generate_clear_split_json(data, data_cleared, method, dev_datasets, oot_data
                 "好样本": int(row['good']),
                 "坏样本": int(row['bad']),
                 "灰样本": int(row['grey']),
-                "违约率": f"{float(row['bad_rate']):.1%}"
+                "违约率": f"{float(row['bad_rate']):.2%}"
             })
         
         # 月度分布
@@ -447,7 +450,55 @@ def generate_clear_split_json(data, data_cleared, method, dev_datasets, oot_data
         return None
 
 
-def generate_feature_select_json(dev_data, use_fea, single_var, output_path, base_fea=None, selection_counts=None):
+def _selection_review(single_var, selected, settings, threshold_pass, corr_pass):
+    """用原名单定位未入选环节。距离阈值最近的变量只用于复核，不触发重筛。"""
+    if not settings or settings.get("upload_fea_list") or threshold_pass is None or corr_pass is None:
+        return {}
+    iv, psi, miss = (settings[k] for k in ("iv_thresh", "psi_thresh", "miss_thresh"))
+    kept = single_var[single_var["Feature"].isin(selected)]
+    boundaries = []
+    for key, label, op, rule in (
+        ("IV", "最低 IV", "idxmin", f"IV ≥ {iv}"),
+        ("PSI", "最高 PSI", "idxmax", f"PSI < {psi}"),
+        ("missing", "最高缺失率", "idxmax", f"缺失率 < {miss * 100:g}%"),
+    ):
+        valid = kept[key].dropna()
+        if valid.empty:
+            continue
+        pos = getattr(valid, op)()
+        value = float(valid.loc[pos])
+        boundaries.append({"复核项": label, "特征名称": str(kept.loc[pos, "Feature"]),
+                           "实际值": f"{value:.2%}" if key == "missing" else value, "通过条件": rule})
+    passed, uncorrelated = set(threshold_pass), set(corr_pass)
+    rejected = single_var[~single_var["Feature"].isin(selected)]
+    top = rejected[np.isfinite(rejected["IV"])].nlargest(3, "IV")
+    others = []
+    for _, row in top.iterrows():
+        name = row["Feature"]
+        if name not in passed:
+            reasons = []
+            if row["IV"] < iv:
+                reasons.append("IV 低于下限")
+            if row["PSI"] >= psi:
+                reasons.append("PSI 达到或超过上限")
+            if row["missing"] >= miss:
+                reasons.append("缺失率达到或超过上限")
+            reason = "、".join(reasons) or "阈值筛选未通过，需核实缺失指标"
+        elif name not in uncorrelated:
+            reason = "相关性筛选剔除"
+        elif settings.get("use_null_importance"):
+            reason = "Null Importance 阶段未入选"
+        else:
+            reason = "未记录具体原因"
+        others.append({"特征名称": str(name), "IV值": float(row["IV"]),
+                       "PSI值": float(row["PSI"]) if np.isfinite(row["PSI"]) else None,
+                       "缺失率": f"{row['missing']:.2%}" if np.isfinite(row["missing"]) else None,
+                       "未入选依据": reason})
+    return {"入选边界": boundaries, "未入选特征": others} if boundaries or others else {}
+
+
+def generate_feature_select_json(dev_data, use_fea, single_var, output_path, base_fea=None, selection_counts=None,
+                                 *, settings=None, threshold_pass=None, corr_pass=None):
     """
     生成特征筛选报告的JSON文件（详细版，用于大模型理解生成报告）
     
@@ -630,10 +681,16 @@ def generate_feature_select_json(dev_data, use_fea, single_var, output_path, bas
             "特征筛选概览": overview,
             "特征详情": {
                 "说明": "展示筛选后特征中IV值最高的前10个特征的详细信息",
-                "IV值TOP10特征": feature_details
+                "IV值TOP10特征": feature_details,
+                "单变量分箱": _feature_bins(
+                    Path(output_path).parent.parent / 'outputs', top_features['Feature'].astype(str).tolist()
+                ),
             },
             "统计分析": statistics
         }
+        review = _selection_review(single_var, use_fea, settings, threshold_pass, corr_pass)
+        if review:
+            report_data["筛选复核"] = review
         
         # 转换为JSON
         json_str = json.dumps(report_data, ensure_ascii=False, indent=2)
@@ -683,15 +740,14 @@ def _quantile_ranking(data, label, prob_col, bin_num):
     return _ranking_rows(stats.sort_index(ascending=False).itertuples(name=None))
 
 
-def build_ranking_tables(dev, predictions, psi, settings, prob_col, primary, primary_bins):
-    """只复用本轮已有预测。单个数据集或渠道无法排序时，保留其他结果。"""
-    label, channel, bin_num = settings['label'], settings['channel_col'], settings['bin_num']
-    ranks, by_channel, notes = {}, {}, {}
+def _independent_predictions(dev, predictions, psi, settings, prob_col):
+    """排序和转分试算使用相同的独立数据集名称、顺序及 PSI 复用判定。"""
+    notes = {}
     datasets = {'DEV': dev}
     datasets.update({('TEST' if k.lower() == 'test' else k): df for k, df in predictions.items()})
     # 清洗只会复制 oot_main 或 TEST。读取后索引可能变化，按原有行序比较列值。
     if psi is not None:
-        keys = [settings['id_col'], settings['date_col'], channel, label, prob_col]
+        keys = [settings['id_col'], settings['date_col'], settings['channel_col'], settings['label'], prob_col]
         for name in ('oot_main', 'TEST'):
             df = datasets.get(name)
             if df is not None and len(psi) == len(df) and all(
@@ -701,6 +757,76 @@ def build_ranking_tables(dev, predictions, psi, settings, prob_col, primary, pri
                 break
         else:
             datasets['PSI'] = psi
+    return datasets, notes
+
+
+def _score_preview_rows(source, label, prob_col):
+    """逐组返回 [原精度好坏对数赔率, 样本数, 坏样本数]，由低分到高分。"""
+    # 对齐 safe_transfer_score。先转双精度，避免 float32 将上限舍入到 1。
+    prob = source[prob_col].astype(float)
+    prob = prob.where(prob.between(0, 1), 0.5).clip(0.00000001, 0.99999999)
+    counts = source[label].astype('int64').groupby(prob).agg(['size', 'sum'])
+    previous = None
+    for x, total, bad in counts.iloc[::-1].itertuples(name=None):
+        # 与 Transfer2Score 保持相同的运算次序。1-p 与原始 x 的浮点值可能有差异。
+        p = 1 - x
+        z = math.log(p / (1 - p), math.e)
+        if previous is not None and previous[0] == z:
+            previous[1] += total
+            previous[2] += bad
+        else:
+            if previous is not None:
+                yield previous
+            previous = [z, total, bad]
+    if previous is not None:
+        yield previous
+
+
+def write_score_preview(dev, predictions, psi, settings, prob_col, primary, output_dir):
+    """仅供本次离线转分试算。逐集、逐组写入，评估结果 JSON 只引用路径和内容摘要。"""
+    datasets, _ = _independent_predictions(dev, predictions, psi, settings, prob_col)
+    primary = 'TEST' if primary.lower() == 'test' else primary
+    label = settings['label']
+    # 无法确认标签的集合不能作为试算分母，不以子集冒充全量。
+    available = {
+        name: df for name, df in datasets.items()
+        if not df.empty and prob_col in df and label in df and df[label].isin([0, 1]).all()
+    }
+    if primary not in available:
+        raise ValueError("主评估集缺少有效的转分试算数据")
+
+    target = Path(output_dir).absolute() / 'score_preview.json'
+    relative = target.relative_to(Path.cwd())
+    if relative.parts[:2] != ('outputs', 'model_eval') or target.resolve() != target:
+        raise ValueError("转分试算数据必须写入本项目评估目录")
+    digest = hashlib.sha256()
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+    stream = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
+    try:
+        with stream:
+            def write(text):
+                raw = text.encode('utf-8')
+                digest.update(raw)
+                stream.write(raw)
+
+            write('{"version":1,"primary":' + encoder.encode(primary) + ',"datasets":{')
+            for i, (name, source) in enumerate(available.items()):
+                write((',' if i else '') + encoder.encode(name) + ':[')
+                for j, row in enumerate(_score_preview_rows(source, label, prob_col)):
+                    write((',' if j else '') + encoder.encode(row))
+                write(']')
+            write('}}')
+        os.replace(stream.name, target)
+    finally:
+        Path(stream.name).unlink(missing_ok=True)
+    return {"path": relative.as_posix(), "sha256": digest.hexdigest()}
+
+
+def build_ranking_tables(dev, predictions, psi, settings, prob_col, primary, primary_bins):
+    """只复用本轮已有预测。单个数据集或渠道无法排序时，保留其他结果。"""
+    label, channel, bin_num = settings['label'], settings['channel_col'], settings['bin_num']
+    ranks, by_channel = {}, {}
+    datasets, notes = _independent_predictions(dev, predictions, psi, settings, prob_col)
 
     for name, source in datasets.items():
         try:
@@ -739,7 +865,7 @@ def build_ranking_tables(dev, predictions, psi, settings, prob_col, primary, pri
 
 
 def _feature_bins(outputs, features, scorecard=False):
-    """仅取本项目重要性前两名的训练分箱。保留原箱序和缺失箱，空箱无坏率。"""
+    """按当前报告的特征排名取训练分箱。保留原箱序和缺失箱，空箱无坏率。"""
     if scorecard:
         source = outputs / 'model_train/LR/outputs/binning_detail.csv'
         fields = ['变量名称', '训练期分箱', '样本数', '坏样本数', '数据集名称']
@@ -753,7 +879,7 @@ def _feature_bins(outputs, features, scorecard=False):
         with pd.read_csv(source, usecols=fields, encoding='utf-8-sig', chunksize=20000,
                          keep_default_na=False, dtype={fields[0]: str, fields[1]: str}) as chunks:
             for chunk in chunks:
-                selected = chunk[chunk[fields[0]].isin(features[:2])]
+                selected = chunk[chunk[fields[0]].isin(features)]
                 if scorecard:
                     selected = selected[selected['数据集名称'] == 'train']
                 for name, label, n, bad in selected[fields[:4]].itertuples(index=False, name=None):
@@ -767,21 +893,61 @@ def _feature_bins(outputs, features, scorecard=False):
     except (OSError, ValueError, TypeError, OverflowError) as exc:
         print(f"单变量分箱明细不可用，已跳过：{exc}")
         return {}
-    return {name: bins[name] for name in features[:2] if name in bins}
+    return {name: bins[name] for name in features if name in bins}
+
+
+_TRIAL_METRICS = {
+    'ks': 'KS', 'auc': 'AUC', 'ks_gap': 'KS差值', 'psi': 'PSI',
+    # decile_analysis 按预测坏概率从高到低排列。tail10 是首箱，head10 是末箱。
+    'lift_tail10': '高风险10% Lift', 'lift_head10': '低风险10% Lift',
+    'lift_head1': '低风险1% Lift', 'lift_head2': '低风险2% Lift', 'lift_head5': '低风险5% Lift',
+    'overall_bad_rate': '整体坏率', 'mono_violation': '单调性违背幅度', 'mono_jump_count': '单调性跳动次数',
+}
+_TRIAL_COLUMN = re.compile(r'(' + '|'.join(_TRIAL_METRICS) + r')_(train|test|oot_.+)')
 
 
 def _trial_ks(path):
+    """只展示 CSV 已完成试验。不把候选峰值、前沿或参数相同的试验推断成最终选解。"""
     if not path.is_file():
         return []
     try:
-        fields = ['trial_number', 'ks_train', 'ks_test', 'state']
-        trials = pd.read_csv(path, usecols=fields, encoding='utf-8-sig')
-        return [
-            {"试验编号": int(row.trial_number), "训练集KS": float(row.ks_train), "测试集KS": float(row.ks_test)}
-            for row in trials.itertuples()
-            if row.state == 'COMPLETE' and math.isfinite(float(row.ks_train)) and math.isfinite(float(row.ks_test))
-        ]
-    except (OSError, ValueError, TypeError, OverflowError) as exc:
+        points = []
+        with path.open(encoding='utf-8-sig', newline='') as stream:
+            trials = csv.DictReader(stream)
+            columns = {}
+            for key in trials.fieldnames or []:
+                match = _TRIAL_COLUMN.fullmatch(key)
+                if match:
+                    metric, dataset = match.groups()
+                    columns[key] = (dataset, _TRIAL_METRICS[metric])
+            for row in trials:
+                number = row.get('trial_number') or ''
+                if row.get('state') != 'COMPLETE' or not number.isdecimal():
+                    continue
+                metrics = {}
+                for key, (dataset, label) in columns.items():
+                    value = _to_float_or_none(row.get(key))
+                    if value is not None and math.isfinite(value):
+                        metrics.setdefault(dataset, {})[label] = value
+                if any('KS' not in metrics.get(ds, {}) for ds in ('train', 'test')):
+                    continue
+                # 兼容旧版 CSV。个别参数字段损坏时仍展示本试验的有效指标。
+                try:
+                    params = json.loads(row.get('params_json') or '{}')
+                except ValueError:
+                    params = {}
+                if not isinstance(params, dict):
+                    params = {}
+                params = {k: v for k, v in params.items() if type(v) is int or
+                          (isinstance(v, float) and math.isfinite(v))}
+                point = {"试验编号": int(number), "训练集KS": metrics['train']['KS'], "测试集KS": metrics['test']['KS'],
+                         "参数": params, "指标": metrics}
+                for key, label in [('all_conditions_ok', '满足选解条件'), ('is_pareto_front', '帕累托前沿')]:
+                    if row.get(key) in ('0', '1'):
+                        point[label] = row[key] == '1'
+                points.append(point)
+        return points
+    except (OSError, ValueError, TypeError, OverflowError, csv.Error) as exc:
         print(f"寻优 KS 明细不可用，已跳过：{exc}")
         return []
 
@@ -814,7 +980,10 @@ def generate_model_train_json(
             "min_split_gain",
             "learning_rate",
             "num_leaves",
+            "max_depth",
             "max_bin",
+            "min_child_samples",
+            "scale_pos_weight",
             "reg_alpha",
             "reg_lambda",
             "subsample",
@@ -862,6 +1031,15 @@ def generate_model_train_json(
                 "最终选解数据集": optimization_info["selection_dataset"],
                 "寻优KS": _trial_ks(outputs / 'model_train/outputs/optuna_trials.csv'),
             }
+            # 使用选解记录原始编号（从 0 开始）。历史结果缺少编号时不从 KS 或参数推测。
+            selected = optimization_info.get("selected_trial_number")
+            if type(selected) is int and selected >= 0:
+                optimization_report["推荐试验编号"] = selected
+            # 选解范围是所有完成的试验。曲线只含能绘制 KS 的记录，旧报告缺少计数时不推算。
+            completed = optimization_info.get("completed_trials")
+            feasible = optimization_info.get("feasible_trials")
+            if type(completed) is int and type(feasible) is int and 0 <= feasible <= completed:
+                optimization_report.update({"完成试验数": completed, "可行解数": feasible})
 
         # 1. 模型基本信息
         eval_dataset_name = model_metrics['eval_dataset_name']
@@ -949,7 +1127,7 @@ def generate_model_train_json(
                     "增益重要性": f"{row['importance_score_gain']:.3f}" if pd.notna(row.get('importance_score_gain')) else "N/A",
                     "重要性占比": f"{row['importance_score_split'] / total_splits:.2%}"
                 })
-            names = top_features.loc[top_features['importance_score_split'] > 0, 'Feature'].astype(str).tolist()
+            names = top_features['Feature'].astype(str).tolist()
             feature_importance["单变量分箱"] = _feature_bins(outputs, names)
         
         # 5. 基线模型指标（只展示评估数据集对应的结果）
@@ -1012,11 +1190,9 @@ def generate_model_train_json(
                 baseline_model_info = None
         
         # 6. 整合所有结果（扁平化结构）
-        # 根据是否有基线模型生成报告说明
+        report_description = "模型性能和关键参数对应本次最终训练的 LightGBM。概率等频十分箱按预测违约概率从高到低排列。"
         if baseline_model_info:
-            report_description = "本报告展示LightGBM模型的训练结果，涵盖：模型性能指标（训练集、测试集和主评估集的KS、AUC、PSI等）、等频十分箱结果分析（Lift值和单调性检测）、特征重要性分析，并与基线模型进行对比。"
-        else:
-            report_description = "本报告展示LightGBM模型的训练结果，涵盖：模型性能指标（训练集、测试集和主评估集的KS、AUC、PSI等）、等频十分箱结果分析（Lift值和单调性检测）、特征重要性分析。"
+            report_description += "本次另附基线模型对比。"
         
         report_data = {
             "报告标题": "模型训练报告",
@@ -1102,7 +1278,7 @@ def generate_lr_scorecard_train_json(
             )
 
         top = feature_summary.dropna(subset=['特征重要性']).nlargest(15, '特征重要性')
-        top_names = top.loc[top['特征重要性'] > 0, '特征名'].astype(str).tolist()
+        top_names = top['特征名'].astype(str).tolist()
         report_data = {
             "报告标题": "LrScorecard模型训练报告",
             "特征重要性分析": {
@@ -1563,7 +1739,9 @@ def generate_autogluon_train_json(leaderboard, output_path, autogluon_supported,
         return None
 
 
-def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lift_res, output_path, train_date_range, eval_dataset_key, date_col, model_info=None, score_transform_result=None, psi_details=None, ranking=None):
+def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lift_res, output_path, train_date_range,
+                             eval_dataset_key, date_col, model_info=None, score_transform_result=None,
+                             psi_details=None, ranking=None, score_preview=None):
     """
     生成模型评估的JSON报告
     
@@ -1578,6 +1756,7 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
         date_col: str, 日期列名
         model_info: dict, 模型信息（可选），包含model_type, model_name等
         score_transform_result: dict, 分数转换结果（可选）
+        score_preview: dict, 本轮离线试算数据的相对路径和 SHA-256（可选）
     """
     try:
         # 0. 检查基线模型数据（两个文件都存在才进行对比）
@@ -1823,6 +2002,8 @@ def generate_evaluation_json(train_combined_df, all_eval_results, psi_value, lif
         # 添加分数转换结果（如果有）
         if score_transform_section is not None:
             report_data["分数转换结果"] = score_transform_section
+        if score_preview:
+            report_data["转分试算"] = score_preview
         
         # 转换为JSON并保存
         json_str = json.dumps(report_data, ensure_ascii=False, indent=2)

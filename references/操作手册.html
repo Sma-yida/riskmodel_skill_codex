@@ -146,20 +146,20 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 </svg>
 <div class="label">AIWork　/　风控二分类</div>
 <h1>第一次建模，<span style="white-space:nowrap">从哪里开始？</span></h1>
-<p>先检查数据，再决定如何切分样本、筛选特征、训练和评估模型。用自然语言描述目标，每完成一个环节就能看到一份报告。</p>
+<p>先准备建模数据，上传文件或提供本地路径。已有项目可复用已上传的数据。用自然语言描述目标，每完成一个环节就能看到一份报告。</p>
 <a href="#data">查看数据要求 <span aria-hidden="true">↓</span></a>
 </header>
 <section id="start">
 <h2>在对话里开始</h2>
 <div class="path">
-<div><strong>1　选定项目</strong><span>引用建模 Skill，说明新建或继续哪个项目。只问用法不会启动沙箱。</span></div>
-<div><strong>2　核对需求</strong><span>准备数据，指定要做的环节。检查项目、默认值、本次执行值和重跑影响。</span></div>
+<div><strong>1　选定项目</strong><span>仅引用建模 Skill 时，助手会查询个人沙箱中的项目并给出指引，不会自行创建或建模。</span></div>
+<div><strong>2　核对需求</strong><span>核对项目、执行范围、参数和重跑影响，选择“确认执行”或“修改需求”。</span></div>
 <div><strong>3　确认执行</strong><span>确认后按清单顺序执行。多个环节一次确认，逐步查看结果。若要中止，可要求停止任务。</span></div>
 </div>
 <p><strong>新建或继续项目，可以这样说</strong></p>
-<div class="prompt"><span>新建“消费贷测试”项目。我准备上传数据，先做数据质量分析，再根据结果给出切分建议。</span></div>
+<div class="prompt"><span>新建“消费贷测试”项目，上传附件 data.csv，先做数据质量分析，再根据结果给出切分建议。</span></div>
 <div class="prompt"><span>继续“消费贷测试”项目，只查看已完成的环节和下一步建议。</span></div>
-<p class="note">把示例中的项目名换成自己的。复制示例或回复建议序号只表示提出需求。确认创建、上传文件与确认执行是不同操作。</p>
+<p class="note">将示例中的项目名换成自己的。也可把附件换成客户端可读取的本地文件路径。回复建议序号只表示提出需求，确认准备项目后还需核对并确认建模清单。</p>
 </section>
 <section id="data">
 <h2>准备数据</h2>
@@ -177,7 +177,7 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 <h2><b>01</b>数据质量分析</h2>
 <p>先看样本量、日期覆盖和标签分布。关注高缺失特征，以及不同月份、渠道的违约率差异。若发现标签方向错误，先核实数据再切分。</p>
 <div class="prompt"><span>仅做数据质量分析，保留默认缺失标记，再把数值和文本形式的 -8888 都算作缺失。</span></div>
-<p class="output"><strong>看报告</strong>样本概况、缺失率前 10 名、渠道与月度表现。Excel 和统计 CSV 可以分别关闭，仍保留环节摘要。</p>
+<p class="output"><strong>看报告</strong>先看样本量、日期覆盖和特征概况。渠道与月份分别展示样本量和违约率。若某月坏率跳升，先看图下的样本数和坏样本数，再核实该月数据是否完整。</p>
 <!-- data_analysis 开始 -->
 <details class="params"><summary>可调整参数<small>3 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
 <tr><th scope="row">缺失值标记<code>missing_list</code></th><td><code>[-9999, -9998, -9997, -9996, &quot; &quot;, &quot;-9999&quot;, &quot;-9998&quot;, &quot;-9997&quot;, &quot;-9996&quot;]</code></td><td>非空列表，保留所需数值和文本标记</td></tr>
@@ -195,7 +195,7 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 <div><strong>随机切分</strong><span>指定测试占比和随机种子，便于重复核对。</span></div>
 </div>
 <div class="prompt"><span>按日期顺序切分数据，最后 25% 作为测试集，其他参数默认。</span></div>
-<p class="output"><strong>看报告</strong>清洗前后样本量、各集日期和月度坏率，以及计算稳定性指标 PSI 时实际使用的数据集。</p>
+<p class="output"><strong>看报告</strong>先核对清洗前后数量和测试期日期，再切换数据集查看坏率变化是否集中在某个月。若 PSI 数据复用了测试集或跨期样本，不要把它当成额外一组验证样本。</p>
 <p class="note">模板日期仅在按日期范围切分时使用，须按本项目数据指定。<code>oot_split_range</code> 划出的是主数据测试集。若有外部 <code>oot_main</code>，优先用它计算 PSI，否则通常沿用测试集，也可为日期切分单独指定 PSI 区间。</p>
 <!-- data_clean_split 开始 -->
 <details class="params"><summary>可调整参数<small>8 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
@@ -214,7 +214,8 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 <h2><b>03</b>特征筛选</h2>
 <p>在清洗和切分完成后，按区分能力（IV）、分布稳定性（PSI）、缺失率和数值特征相关性筛选。可选 Null Importance，也可明确给出人工名单。</p>
 <div class="prompt"><span>仅筛选特征，将 IV 阈值设为 0.05、PSI 阈值设为 0.1，其余使用默认值。</span></div>
-<p class="output"><strong>看报告</strong>每一步剩余特征数、入选情况和 IV 前 10 名。IV 反映单个特征的区分能力，训练后的特征重要性另看第 4 步。</p>
+<p class="output"><strong>看报告</strong>从筛选流程看各步剩余数量。在 IV 前 10 名表中，结合 PSI 和缺失率挑选需要复核的变量。点选有分箱数据的特征，观察坏率差异是否集中在少数样本上。训练后的重要性另看第 4 步。</p>
+<p class="output"><strong>看筛选复核</strong>“筛选统计与复核”合并展示指标极值、单一值占比和落选依据。标准筛选有记录时，对照入选变量中最低的 IV、最高的 PSI 和最高的缺失率与各自阈值。再看未入选变量中 IV 最高的 3 项及其筛选记录。未记录原因的变量，需进一步核实。</p>
 <p class="note">非空人工名单会替代常规筛选。列名要完整，不含四个必备列。Top N 只在启用 Null Importance 时适用。</p>
 <!-- feature_select 开始 -->
 <details class="params"><summary>可调整参数<small>7 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
@@ -239,7 +240,13 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 <div class="prompt"><span>只训练 LightGBM，关闭寻优，树的数量设为 50，其他参数默认。</span></div>
 <div class="prompt"><span>训练 AutoGluon，时间预算 600 秒，保存模型以便后续评估。</span></div>
 <div class="prompt"><span>训练 LR 评分卡，采用等频分箱，按 AIC 做逐步回归。</span></div>
-<p class="output"><strong>看报告</strong>LightGBM 按全模型分裂总次数计算重要性占比，展示前 15 名，并在有明细时展示前两名的样本数和坏率。优先使用中文特征名。</p>
+<p class="output"><strong>看最终模型</strong>先看实际采用的模型在各集的表现。开启寻优时，默认看本次推荐模型，有回退提示时先核对备选模型未满足的条件。只有记录了选解编号，才能确定采用了哪一次试验。</p>
+<p class="output"><strong>看参数和排序</strong>LightGBM 关键参数旁有针对本次取值的 AI 解读，仅供参考。概率等频十分箱按预测风险分组，检查每箱坏率是否有序。转分后的区间分布在第 5 步查看。</p>
+<p class="output"><strong>看特征</strong>LightGBM 按全模型分裂总次数计算重要性占比。点选前 15 名中的特征可查看已有分箱的样本数和坏率，优先显示中文名。评分卡使用训练时的分箱，AutoGluon 显示实际排名。</p>
+<p class="output"><strong>看寻优过程</strong>在训练结果末尾的曲线上悬停查看 KS，点击节点查看该次试验的参数及 Lift 等指标。曲线峰值未必对应最终模型，点击只切换明细。</p>
+<details><summary>想用某次试验的参数重训？</summary>
+<p>点选试验后，若有可复用的参数，可一键复制重训提示词并发给 AIWork。核对项目、参数和覆盖范围，确认后关闭寻优，仅用指定参数重新训练 LightGBM。早停等因素可能影响结果。同一项目重训会替换原模型，并使原评估失效。</p>
+</details>
 <details><summary>什么时候使用寻优参数？</summary>
 <p>仅适用于开启寻优的 LightGBM。单目标指定 1 项，多目标指定 2 至 3 项。数据集选 test 或已有外部 OOT，未指定时使用程序默认目标。搜索参数可给固定值、上下界或上下界加正步长。直接训练与寻优的树数分开设置。</p>
 <p>试验约束检查训练 KS 减测试 KS 的差值。最终选解优先用 oot_main，否则用 test。无合格候选时可能回退，阈值不能保证最终模型一定满足。参与选解的样本不能再当作从未使用的独立验证样本。</p>
@@ -305,9 +312,14 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 <h2><b>05</b>模型评估</h2>
 <p>默认评估本项目刚训练的模型。先用 AUC、KS 比较区分能力，再看 PSI 和分箱排序。选择 AutoGluon 的指定模型时，请提供本轮排行榜里的完整名称。</p>
 <div class="prompt"><span>评估刚训练的 LightGBM，按风险等频分 10 箱，转分使用默认参数，不生成评估 Excel。</span></div>
-<p class="output"><strong>看排序</strong>对话合并各独立数据集的坏率与累计 Lift。各集按风险从高到低独立分箱，同一箱号的边界可能不同。累计 Lift 为前若干箱累计坏率除以该集整体坏率。渠道明细可按需询问。</p>
-<p class="output"><strong>看转分</strong>主评估集优先使用 oot_main，否则用 test。用 p0、pdo、theta 转换分数，按 cut_points 查看各段样本占比和坏率。切点留空时自动划分，和风险排序的分箱数分别设置。</p>
+<p class="output"><strong>看排序</strong>试算区上方是本次正式模型在各独立集的风险排序，不随试算改变。各集按风险从高到低独立分箱，同一箱号的边界可能不同。累计 Lift 为前若干箱累计坏率除以该集整体坏率。渠道明细可按需询问。</p>
+<p class="output"><strong>看转分</strong>主评估集优先使用 oot_main，否则用 test。分数切点留空时自动划分，和风险排序的分箱数分别设置。结合样本占比与坏率两列的色阶查找重点分数段，再核对样本数和坏样本数。</p>
 <div class="prompt"><span>只查看已有评估结果中测试集 APP 渠道的分箱排序，不重新运行。</span></div>
+<details open><summary>如何离线试算分数？</summary>
+<p>打开 LightGBM 或 AutoGluon 的评估 HTML，先看本次正式结果。在试算区选一个数据集，调整基准分 p0、赔率翻倍分数 pdo、基准好坏赔率 theta 和分数切点。比较分数段的样本占比与坏率，随时可以恢复原值。</p>
+<p>试算只改变当前浏览器内所选数据集的展示，不联网，不改项目配置。可一键复制当前转分设置，发给 AIWork。提示词只包含三项转分参数和分数切点，其他设置按新需求处理。若需评估特定的 AutoGluon 候选模型，请另附模型名。核对项目、模型和参数，确认后仅重新评估（第 5 步）。主评估集不随预览切换。LightGBM 生成评估 Excel 时包含复现拟合。评分卡沿用训练刻度。</p>
+<p>试算需要本次评估生成的数据。报告已内嵌所需统计，无需另取数据文件。相同概率的样本合并后，单个样本的分组仍可能透露标签，请按行内业务数据要求保管报告。</p>
+</details>
 <p class="note">LightGBM 默认生成评估 Excel，会额外拟合一次做复现验证，不替换训练模型。关闭该开关可跳过这次拟合。LR 评分卡复用训练报告，调整分箱或评分刻度请回到训练环节。</p>
 <!-- model_eval 开始 -->
 <details class="params"><summary>可调整参数<small>9 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
@@ -315,9 +327,9 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 <tr><th scope="row">AutoGluon评估模型名<code>eval_model_name</code></th><td><code>null</code></td><td>本次排名中的完整模型名，可留空</td></tr>
 <tr><th scope="row">Lift分箱数<code>bin_num_lift</code></th><td><code>10</code></td><td>整数，≥2</td></tr>
 <tr><th scope="row">PDO(赔率翻倍分数)<code>pdo</code></th><td><code>91</code></td><td>整数，＞0</td></tr>
-<tr><th scope="row">转分参数 theta<code>theta</code></th><td><code>8.6</code></td><td>数值，＞0</td></tr>
+<tr><th scope="row">基准好坏赔率(theta)<code>theta</code></th><td><code>8.6</code></td><td>数值，＞0</td></tr>
 <tr><th scope="row">基准分(p0)<code>p0</code></th><td><code>410</code></td><td>整数</td></tr>
-<tr><th scope="row">分数切分点<code>cut_points</code></th><td><code>[]</code></td><td>升序不重复的分数切点，留空自动划分</td></tr>
+<tr><th scope="row">分数切分点<code>cut_points</code></th><td><code>[]</code></td><td>至少两个严格递增的数字，左开右闭。留空自动划分十箱</td></tr>
 <tr><th scope="row">是否生成评估 Excel<code>gen_eval_report</code></th><td><code>true</code></td><td>开启或关闭</td></tr>
 <tr><th scope="row">是否保存评估 CSV<code>save_eval_output</code></th><td><code>true</code></td><td>开启或关闭</td></tr>
 </tbody></table></details>
@@ -326,8 +338,9 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 <section id="help">
 <h2>报告与常见问题</h2>
 <details open><summary>如何拿到完整报告和参数？</summary>
-<p>对话中逐环节看结果，AI 分析仅供参考。沙箱项目的 <code>results/</code> 下保留 JSON、Markdown 和离线 HTML。展开 HTML 参数区和文件区可查详细记录。文件按需下载，模型能否上线还须单独验证。</p>
-<div class="prompt"><span>查看本次评估的完整参数和文件清单，再只下载该环节的 HTML。</span></div>
+<p>质检会说明日期范围和灰样本情况，切分后可以对照各组好坏样本。筛选后能看到拟入模名单，训练和评估后可以对照各数据集的模型表现。打开本步的 HTML 产物卡，在 AI 分析（仅供参考）中查看判断依据、证据是否可靠、异常可能带来的风险，以及优先复核的对象和验证方法。模型能否上线仍须单独验证。</p>
+<p>展开参数区和文件区，可核对完整设置与本步文件的用途。其他文件按需下载。报告中的复制按钮只提供提示词，浏览器限制复制时可手动复制。把内容发给 AIWork 后，仍需核对需求并确认执行。</p>
+<div class="prompt"><span>上次对话中断了，帮我检查本次任务，补发还没收到的报告，不要重跑。</span></div>
 </details>
 <details><summary>这次只调缺失率，上次修改的 IV 还有效吗？</summary>
 <p>同一份待确认需求可以反复修改。每次独立执行都从该环节模板开始，只调缺失率时，IV 和 PSI 恢复默认。若想继续使用之前的值，请在本次需求里明确列出。只预览或取消不会写入配置。</p>
@@ -337,7 +350,7 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 <div class="prompt"><span>在已完成清洗切分的项目中，按默认参数依次筛选特征、训练 LightGBM 并评估。</span></div>
 </details>
 <details><summary>断开会话或执行失败后怎么办？</summary>
-<p>说明项目名，先查询状态。仍在运行时接续查看，不重复提交。若仅报告生成失败，可先补报告。已中断的训练不支持从中断点续训。</p>
+<p>说明项目名，先查询状态。任务仍在运行时可继续查看。文件已取回但没有显示时，仅需补发文件卡。后续环节失败不影响前面已收到的报告。已中断的训练不支持断点续训。</p>
 </details>
 <details><summary>五个环节以外的分析怎么做？</summary>
 <p>先说明目的、输入和期望输出。已有结果无法满足时，可申请项目自定义脚本。先核对完整代码和读写范围，确认后在当前项目的沙箱内执行，脚本和结果留在项目内。</p>

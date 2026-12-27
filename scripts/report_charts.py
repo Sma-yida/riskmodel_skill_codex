@@ -1,6 +1,24 @@
 """离线报告图形。只消费表格中的统计值，不访问业务样本，不加载外部资源。"""
 from html import escape
 from math import ceil, floor, isfinite, log10
+import re
+
+
+def display_number(value):
+    """Format metrics only. Names, settings and bin boundaries stay verbatim."""
+    text = str(value)
+    if not re.fullmatch(r"[+-]?(?:[0-9]+\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?%?", text):
+        return text
+    unit = "%" if text.endswith("%") else ""
+    raw = text.rstrip("%")
+    if "." not in raw and "e" not in raw.lower():
+        return text
+    number = float(raw)
+    if not isfinite(number):
+        return "—"
+    if 0 < abs(number) < .001:
+        return ("<0.001" if number > 0 else ">−0.001") + unit
+    return f"{number:.3f}".rstrip("0").rstrip(".") + unit
 
 
 def numeric(value):
@@ -25,21 +43,6 @@ def feature_label(row):
     if label.lower() in {"", "-", "未知", "nan", "null", "none", "无", "未提供"}:
         return str(row.get("特征名称", ""))
     return label
-
-
-def horizontal(rows, key, value, title, feature=False):
-    result = series(rows, value)
-    if not result or not max(result[0]):
-        return ""
-    peak = max(result[0])
-    bars = []
-    for row, number in zip(rows, result[0]):
-        label = feature_label(row) if feature else row.get(key)
-        if not label:
-            return ""
-        bars.append('<div class="bar"><span>%s</span><i><b style="width:%.4f%%"></b></i><strong>%s</strong></div>'
-                    % (escape(str(label)), number / peak * 100, escape(str(row[value]))))
-    return '<figure><figcaption>%s</figcaption>%s</figure>' % (escape(title), "".join(bars))
 
 
 def axis_limit(peak, percent):
@@ -71,28 +74,33 @@ def plot(rows, key, title, first, second=None, lines=False):
     data = [series(rows, name, gaps=lines or name == second) for name in fields]
     if not all(data) or (lines and second and data[0][1] != data[1][1]):
         return ""
-    peaks = [max(v for v in values if v is not None) for values, _ in data]
+    peaks = [max((v for v in values if v is not None), default=0) for values, _ in data]
     if lines:
         peaks = [max(peaks)] * len(data)
     peaks = [axis_limit(p, unit) for p, (_, unit) in zip(peaks, data)]
     count = len(rows)
     labels = [str(r[key]) for r in rows]
     # Long interval names stay in the corresponding table. Indices preserve order.
-    numbered = max(map(len, labels)) > 15
+    numbered = max(map(len, labels)) > 16
     if numbered:
         labels = [str(i + 1) for i in range(count)]
     slant = max(map(len, labels)) > 5 and count > 3
     dense = count > 24 and lines
-    width = 820 if dense else max(475, count * (46 if key == "分箱" else 58) + 132)
+    width = 820 if dense else max(520 if key == "分箱" else 690, count * (44 if key == "分箱" else 60) + 136)
     left, right, top, bottom = 68, width - 65, 20, 208
     step = (right - left) / count
-    height = bottom + (96 if slant else 36)
+    height = bottom + (min(158, 36 + max(map(len, labels)) * 6) if slant else 36)
+    trials = lines and key == "试验编号"
     parts = ['<figure><figcaption>%s</figcaption><div class="legend">' % escape(title)]
     for i, field in enumerate(fields):
         side = "" if lines or not second else (" · 左轴" if not i else " · 右轴")
         parts.append('<span class="s%d">%s%s</span>' % (i, escape(field), side))
     parts.append('</div><div class="plot"><svg viewBox="0 0 %d %d" role="img" aria-label="%s" style="min-width:%dpx">'
-                 % (width, height, escape(title), width * (.72 if key == "分箱" else .83)))
+                 % (width, height, escape(title), width * (.75 if key == "分箱" else .78)))
+    if width <= 760 and not dense and max(map(len, labels)) <= 11:
+        parts[-1] = parts[-1].replace('<svg ', '<svg class="compact" ')
+    if trials:
+        parts[-1] = parts[-1].replace('role="img"', 'role="group"')
     for i in range(5):
         y = bottom - (bottom - top) * i / 4
         parts.append(f'<path d="M{left} {y}H{right}" stroke="#dce5ef"/>')
@@ -117,70 +125,98 @@ def plot(rows, key, title, first, second=None, lines=False):
             y = bottom - (bottom - top) * (val / peaks[j])
             tip = '<title>%s · %s %s</title>' % tuple(escape(str(s)) for s in (rows[i][key], fields[j], rows[i][fields[j]]))
             if not lines and j == 0:
-                parts.append(f'<rect x="{x-step*.285:.2f}" y="{y:.2f}" width="{step*.57:.2f}" height="{bottom-y:.2f}" rx="3" fill="#5492df">{tip}</rect>')
+                parts.append(f'<rect x="{x-step*.285:.2f}" y="{y:.2f}" width="{step*.57:.2f}" height="{bottom-y:.2f}" rx="3" fill="#538bd8">{tip}</rect>')
             else:
                 point = f"{x:.2f} {y:.2f}"
                 connect = key != "分箱" or ordered_bin(rows[i][key])
                 if previous and connect:
                     parts.append(f'<path d="M{previous}L{point}" stroke="{color}" stroke-width="2.4" fill="none"/>')
                 previous = point if connect else None
-                if second and not lines and count <= 16 and key != "分箱":
-                    label = escape(str(rows[i][fields[j]]))
+                if second and not lines and not numbered and step >= 49 and count <= 16:
+                    label = escape(display_number(rows[i][fields[j]]))
                     parts.append(f'<text class="label" x="{x:.2f}" y="{y-10:.2f}" text-anchor="middle">{label}</text>')
-                parts.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{2 if dense else 3.8}" fill="{color}" stroke="white">{tip}</circle>')
-    axis = "横轴按明细表原始顺序编号。" if numbered else ""
+                action = ""
+                if trials:
+                    label = f"试验 {rows[i][key]} · {fields[j]} {rows[i][fields[j]]}"
+                    action = (f' data-trial="{i}" role="button" aria-label="{escape(label)}" '
+                              f'tabindex="{0 if j == 0 and (not dense or i == 0) else -1}"')
+                parts.append(f'<circle{action} cx="{x:.2f}" cy="{y:.2f}" r="{2 if dense else 3.8}" fill="{color}" stroke="white">{tip}</circle>')
+    axis = "横轴按原顺序编号，悬停可查看完整名称。" if numbered else ""
     if key == "分箱" and not all(ordered_bin(row[key]) for row in rows):
         axis += "特殊值或类别只比较各箱坏率，不判断变化趋势。"
     parts.append('</svg></div>' + ('<small>' + axis + '</small>' if axis else '') + '</figure>')
     return "".join(parts)
 
 
-BARS = {
-    ("违约率分析", "按渠道"): ("渠道", "违约率", "各渠道违约率"),
-    ("特征分析", "缺失率TOP10特征"): ("特征名称", "缺失率", "缺失率排名 · 前 10"),
-    ("数据集分布", "整体分布"): ("数据集", "样本量", "各数据集样本量"),
-    ("特征筛选概览", "筛选过程"): ("步骤", "剩余特征数", "各步保留特征数"),
-    ("特征详情", "IV值TOP10特征"): ("特征名称", "IV值", "特征 IV 排名 · 前 10"),
-    ("模型性能指标", "数据集指标对比"): ("数据集", "KS值", "各数据集 KS"),
-    ("leaderboard",): ("model", "score_val", "验证集模型得分"),
-    ("模型效果评估",): ("数据集", "KS", "各数据集 KS"),
-}
-
-
 def chart(path, rows):
     if not rows:
         return ""
-    if path == ("违约率分析", "按月份"):
-        return plot(rows, "月份", "月度违约率趋势", "违约率", lines=True)
+    if path in (("违约率分析", "按渠道"), ("违约率分析", "按月份")):
+        key = path[-1][1:]
+        return plot(rows, key, key + "样本量与违约率", "样本总量", "违约率")
     if path == ("超参数寻优信息", "寻优KS"):
         return plot(rows, "试验编号", "寻优过程 · KS", "训练集KS", "测试集KS", lines=True)
     if path == ("分数转换结果", "分数分箱统计"):
         return plot(rows, "分数区间", "转分后各分数段表现", "样本占比", "坏率")
     if path == ("分数分箱统计",):
         return plot(rows, "评分区间", "评分卡分箱表现", "样本数", "坏样本率")
-    if path == ("数据集分布", "整体分布") and "违约率" in rows[0]:
-        return plot(rows, "数据集", "各数据集样本量与违约率", "样本量", "违约率")
-    if path in BARS:
-        key, value, title = BARS[path]
-        if value == "KS值" and value not in rows[0]:
-            value = "KS"
-        return horizontal(rows, key, value, title, feature=key == "特征名称")
     return ""
 
 
-def importance_panel(data):
-    rows = data.get("特征重要性TOP15") or []
-    if not rows:
-        return '<p class="note">本次未取得非零重要性，无法绘制排名和单变量分箱。</p>'
-    metric = data.get("重要性口径", "重要性占比")
-    left = horizontal(rows[:15], "特征名称", "重要性占比", "重要性前 15 名 · " + metric, feature=True)
-    if not left:
-        return '<p class="note">缺少可比较的非零重要性，保留下方原始明细。</p>'
-    right = []
-    for row in rows[:2]:
+def quality_svg(data):
+    """Optional one-canvas chat preview, never split the two series into separate calls."""
+    stats = data.get("违约率分析") or {}
+    blocks = []
+    for key in ("按渠道", "按月份"):
+        rows = stats.get(key) or []
+        if len(rows) > 20:
+            return ""
+        figure = chart(("违约率分析", key), rows)
+        if not figure:
+            return ""
+        svg = figure[figure.index("<svg "):figure.index("</svg>") + 6]
+        svg = re.sub(r' style="min-width:\d+px"', "", svg)
+        left = 16 + len(blocks) * 588
+        blocks.append(f'<g transform="translate({left},12)">'
+                      '<rect width="576" height="312" rx="14" fill="#f6f9fd"/>'
+                      f'<text x="22" y="34" font-weight="bold" font-size="17">{key[1:]}分布</text>'
+                      '<rect x="303" y="23" rx="2" width="14" height="10" fill="#538bd8"/>'
+                      '<text x="324" y="33" font-size="13">样本量 · 左轴</text>'
+                      '<path d="M429 28h16" stroke="#cc5134" stroke-width="3"/>'
+                      '<text x="451" y="33" font-size="13">违约率 · 右轴</text>'
+                      '<svg y="47" width="576" height="255" font-size="14" ' + svg[5:] + '</g>')
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1196 336" width="1196" height="336" '
+            'font-family="system-ui,sans-serif" fill="#193958"><rect width="100%" height="100%" fill="white"/>'
+            + "".join(blocks) + '</svg>')
+
+
+def feature_figures(rows, bins):
+    panels = []
+    for index, row in enumerate(rows):
+        label = feature_label(row)
         name = row.get("特征名称")
-        bins = (data.get("单变量分箱") or {}).get(name)
-        title = feature_label(row) + " · 单变量分箱"
-        figure = plot(bins, "分箱", title, "样本数", "坏率") if bins else ""
-        right.append(figure or '<p class="note">%s 缺少可用分箱统计，未绘图。</p>' % escape(str(name)))
-    return '<div class="importance">' + left + '<div>' + "".join(right) + '</div></div>'
+        stats = bins.get(name) or []
+        figure = plot(stats, "分箱", label + " · 单变量分箱", "样本数", "坏率")
+        if not figure:
+            figure = '<p class="note">%s 缺少可用分箱，本轮未重新计算。</p>' % escape(label)
+        caption = ('<small>字段名　%s</small>' % escape(str(name))) if name != label else ""
+        panels.append(f'<div data-panel="{index}">{figure}{caption}</div>')
+    return '<div class="binplots">' + "".join(panels) + '</div>'
+
+
+def importance_panel(data):
+    rows = (data.get("特征重要性TOP15") or [])[:15]
+    values = series(rows, "重要性占比")
+    if not values or not max(values[0]):
+        return '<p class="note">本次没有可用的非零重要性，保留原始指标。</p>'
+    peak = max(values[0])
+    bars = []
+    for i, (row, size) in enumerate(zip(rows, values[0])):
+        bars.append('<button type="button" class="bar" data-pick="%d" title="%s">'
+                    '<span>%s</span><i><b style="width:%.3f%%"></b></i><strong>%s</strong></button>'
+                    % (i, escape(str(row.get("特征名称", ""))), escape(feature_label(row)),
+                       size / peak * 100, escape(display_number(row["重要性占比"]))))
+    metric = escape(str(data.get("重要性口径") or "重要性占比"))
+    return ('<div class="importance switcher"><figure><figcaption>重要性前 %d 名 · %s</figcaption>'
+            '<small class="interactive">选择特征查看分箱表现</small>%s</figure>%s</div>'
+            % (len(rows), metric, "".join(bars), feature_figures(rows, data.get("单变量分箱") or {})))

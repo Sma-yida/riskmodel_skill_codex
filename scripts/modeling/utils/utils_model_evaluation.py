@@ -540,7 +540,7 @@ def evaluation_func(dev_df, test_df, psi_df, config, oot_files=None):
                 print(traceback.format_exc())
             
             # 生成模型评估JSON报告（在分数转换后，包含完整信息）
-            from utils.generate_json_reports import build_ranking_tables, generate_evaluation_json
+            from utils.generate_json_reports import build_ranking_tables, generate_evaluation_json, write_score_preview
             try:
                 ranking = build_ranking_tables(
                     df_dev, all_predictions, df_psi, settings, prob_col,
@@ -549,6 +549,13 @@ def evaluation_func(dev_df, test_df, psi_df, config, oot_files=None):
             except Exception as exc:
                 print(f"分箱排序明细生成失败，保留其他评估结果：{exc}")
                 ranking = {"分箱说明": {"整体": "分箱排序明细未生成。"}}
+            try:
+                score_preview = write_score_preview(
+                    df_dev, all_predictions, df_psi, settings, prob_col, eval_dataset_key, dst_output
+                )
+            except Exception as exc:
+                print(f"离线转分试算数据未生成，保留正式评估结果：{exc}")
+                score_preview = None
             generate_evaluation_json(
                 train_combined_df=train_combined_df,
                 all_eval_results=all_eval_results,
@@ -561,7 +568,8 @@ def evaluation_func(dev_df, test_df, psi_df, config, oot_files=None):
                 model_info=model_info,
                 score_transform_result=score_transform_result,
                 psi_details=psi_details,
-                ranking=ranking
+                ranking=ranking,
+                score_preview=score_preview,
             )
             print('步骤7/9: 评估报告JSON生成完成')
             

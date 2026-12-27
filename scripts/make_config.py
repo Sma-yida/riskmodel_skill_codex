@@ -133,7 +133,7 @@ SPEC = {
         "eval_model_name": P("str", "settings.eval_model_name", "AutoGluon评估模型名", nullable=True),
         "bin_num_lift": P("int", "settings.bin_num", "Lift分箱数", min=2),
         "pdo": P("int", "settings.pdo", "PDO(赔率翻倍分数)", gt=0),
-        "theta": P("number", "settings.theta", "每倍赔率分数差(theta)", gt=0),
+        "theta": P("number", "settings.theta", "基准好坏赔率(theta)", gt=0),
         "p0": P("int", "settings.p0", "基准分(p0)"),
         "cut_points": P("num_list", "settings.cut_points", "分数切分点"),
         "gen_eval_report": P("bool", "settings.gen_report", "是否生成评估 Excel"),
@@ -266,6 +266,8 @@ def check_value(spec, v):
     if kind == "num_list":
         if not isinstance(v, list) or not all(_is_num(x) for x in v):
             raise Bad("应为数字列表，例如 [300, 400, 500]；空列表 [] 表示按分数最小最大值等距十分箱")
+        if len(v) == 1:
+            raise Bad("请提供至少两个切点作为分数区间的完整边界，或用 [] 自动划分")
         if any(b <= a for a, b in zip(v, v[1:])):
             raise Bad("切分点需从小到大排列且不重复，收到 %s" % json.dumps(v))
         return v

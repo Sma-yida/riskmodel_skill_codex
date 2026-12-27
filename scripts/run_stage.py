@@ -2,6 +2,7 @@
 import argparse
 import importlib.util
 import json
+import math
 import shutil
 import threading
 import os
@@ -329,7 +330,7 @@ def windows_worker_lock(root, token):
         raise
 
 
-def clean_stage(root, stage):
+def clean_stage(root, stage, previous):
     # Only standardized generated directories are owned by the runner. Data is untouched.
     out = within(root, "outputs/" + stage)
     keep = set()
@@ -349,6 +350,25 @@ def clean_stage(root, stage):
     for suffix in ("json", "md", "html"):
         within(root, "results/" + stage + "." + suffix).unlink(missing_ok=True)
     within(root, "logs/" + stage + "_startup.txt").unlink(missing_ok=True)
+
+    # This run replaces only the same stage's last delivery. Never sweep the project
+    # or remove unknown files from a delivery folder.
+    token = previous.get("launch_token")
+    if not (isinstance(token, str) and len(token) == 32 and token.isascii() and token.isalnum()):
+        return
+    folder = within(root, "results/.delivery/" + token + "/" + stage)
+    saved = read_record(within(root, folder / "analysis.json"))
+    if (saved.get("stage") != stage or saved.get("workdir") != str(root)
+            or saved.get("launch_token") != token or saved.get("result_sha256") != previous.get("result_sha256")):
+        return
+    names = [stage + ".html", "analysis.json"]
+    if saved.get("overview_sha256"):
+        names.append("overview.svg")
+    for name in names:
+        within(root, folder / name).unlink(missing_ok=True)
+    for directory in (folder, folder.parent):
+        if not any(directory.iterdir()):
+            directory.rmdir()
 
 
 def stop_requested(root, task):
@@ -481,6 +501,7 @@ def worker(root, fd=None, token=None):
             cfg = validate_config_paths(root, stage)
             if sha256(config_path(str(root), stage)) != task["configs"][stage] or input_stamp(root, stage) != task["inputs"][stage]:
                 raise TaskError("inputs_changed", "等待执行期间数据或配置发生变化，请重新确认")
+            previous = read_record(receipt_path(root, stage))
             record = {"status": "running", "stage": stage, "started_at": time.time(),
                       "workdir": str(root), "launch_token": task["launch_token"],
                       "config_sha256": task["configs"][stage], "inputs": input_stamp(root, stage),
@@ -489,7 +510,7 @@ def worker(root, fd=None, token=None):
             save_json(str(receipt_path(root, stage)), record)
             task.update(stage=stage, log=record["log"])
             write_task(root, task)
-            clean_stage(root, stage)
+            clean_stage(root, stage, previous)
             env = runtime_env(within(root, "logs/matplotlib"))
             # Keep the same project parent for all CLI entry points. backend()
             # switches to the selected project before loading the modeling code.
@@ -570,10 +591,16 @@ def wait_reports(root, task_id, after, deadline):
         states = stage_statuses(root)
         for stage in completed[after:]:
             record = read_record(receipt_path(root, stage))
-            if (record.get("launch_token") != task_id or states[stage]["state"] != "succeeded"
+            if (record.get("launch_token") != task_id or record.get("workdir") != str(root)
+                    or record.get("stage") != stage or states[stage]["state"] != "succeeded"
                     or states[stage].get("report_error")):
                 raise TaskError("result_not_current", "报告已变更或无法读取，请核对当前任务")
+            start, end = record.get("started_at"), record.get("completed_at")
+            elapsed = None
+            if all(isinstance(t, (int, float)) and math.isfinite(t) for t in (start, end)) and end >= start:
+                elapsed = round(end - start, 3)
             ready.append({"stage": stage, "result_sha256": record["result_sha256"],
+                          "completed_at": end, "elapsed_seconds": elapsed,
                           "completed_ns": str(record["completed_ns"]), "json": str(result_path(root, stage)),
                           "markdown": record["reports"]["md"], "html": record["reports"]["html"]})
     return dict(ok=True, task_id=task_id, status=task.get("status"), busy=busy, stage=task.get("stage"),
