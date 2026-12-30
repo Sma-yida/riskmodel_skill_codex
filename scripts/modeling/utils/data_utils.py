@@ -28,13 +28,11 @@ PARQUET_COMPRESSION = 'gzip'  # 使用gzip获得最大压缩比
 # ==================== 通用格式化函数 ====================
 
 def format_elapsed_hms(elapsed_seconds: float) -> str:
-    """
-    将耗时秒数格式化为“X小时Y分Z秒”。
-    """
+    """按 HH:MM:SS 显示耗时，小时数可超过 24。"""
     total_seconds = int(round(elapsed_seconds))
     hours, remainder = divmod(total_seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
-    return f"{hours}小时{minutes}分{seconds}秒"
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
 
 # ==================== 格式识别函数 ====================

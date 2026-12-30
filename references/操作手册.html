@@ -6,178 +6,268 @@
 <meta name="referrer" content="no-referrer">
 <title>风控建模操作手册 · AIWork</title>
 <style>
-:root{--ink:#102e46;--muted:#4b6478;--teal:#006d65;--mint:#e6f6f3;--line:#dbe5eb;--paper:#f2f6f8}
+:root{--ink:#132f43;--muted:#52687a;--green:#006b60;--line:#dce5eb;--pale:#e7f5f1;--canvas:#f5f8fa;--mono:ui-monospace,Consolas,monospace}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html{scroll-padding-top:89px}
-body{margin:0;background:var(--paper);font:15px/1.78 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink)}
-a{text-decoration:none;color:var(--teal)}
+html{scroll-padding-top:20px}
+body{margin:0;color:var(--ink);font:15px/1.76 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--canvas)}
+a{text-decoration:none;color:var(--green)}
 h1,h2,h3,p{margin:0}
-p+p{margin-top:.55em}
-h2{font-size:22px;letter-spacing:.01em;line-height:1.5;margin-bottom:12px;display:flex;align-items:center;gap:12px}
-h3{font-size:16px;margin:18px 0 5px}
-code{font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;color:#1d526d;overflow-wrap:anywhere}
-button,input{font:inherit}
-button{cursor:pointer;border:0;background:none;color:var(--teal);font-weight:600}
-:focus-visible{outline:3px solid #15998d;outline-offset:3px}
-.frame{max-width:1240px;padding:0 34px;margin:auto;display:grid;grid-template-columns:216px minmax(0,1fr);gap:36px;align-items:start}
-aside{position:sticky;top:0;padding:25px 0}
-.brand{display:flex;align-items:center;gap:12px;color:var(--ink);line-height:1.5;margin:0 0 35px 7px}
-.brand strong{display:block;font-size:18px}
-.brand small,.label,footer{color:var(--muted);font-size:12px;letter-spacing:.08em}
-.label{margin:23px 12px 10px;display:block}
-nav a{color:var(--muted);display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:9px;margin-bottom:3px}
-nav a:hover,nav a[aria-current]{background:#d9efeb;color:#005b57}
+h1,h2,h3,strong{font-weight:650}
+h1{font-size:36px;letter-spacing:.02em;line-height:1.35}
+h2{font-size:23px;line-height:1.45;display:flex;align-items:center;gap:13px}
+h3{font-size:16px;margin:20px 0 4px}
+code{font:13px/1.6 var(--mono);color:#1a5270;overflow-wrap:anywhere}
+input,button{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0}
+:focus-visible{outline:3px solid #199c8a;outline-offset:3px}
+.frame{display:grid;grid-template-columns:229px minmax(0,1fr);gap:38px;max-width:1280px;padding:0 30px;margin:auto}
+aside{position:sticky;top:0;z-index:4;height:100vh;overflow:auto;padding:30px 0}
+.brand{display:flex;align-items:center;gap:11px;line-height:1.42;color:var(--ink);margin-left:6px}
+.brand strong{font-size:18px}
+.brand small{display:block;letter-spacing:.08em;color:var(--muted);font-size:12px}
+#find{padding:24px 4px 0}
+#find label{display:flex;align-items:center;gap:9px;background:white;border:1px solid #cedce3;padding:9px 11px;border-radius:8px;color:var(--muted)}
+#find label:focus-within{border-color:var(--green);box-shadow:0 0 0 3px #d4f0e9}
+input{border:0;outline:0!important;width:100%;min-width:0;padding:0;font-size:14px;line-height:1.6;color:var(--ink)}
+#matches{padding:2px 4px 0;overflow-wrap:anywhere}
+#matches a{color:var(--ink);padding:8px 9px;display:block;font-size:14px}
+#matches a:hover,#matches a:focus-visible{background:var(--pale)}
+#matches small{display:block;color:var(--muted)}
+#matches .hits{display:flex;justify-content:space-between;color:var(--muted);font-size:13px;padding:10px 3px}
+.hits button{color:var(--green)}
+nav{padding:16px 4px 0}
+nav small{color:#617383;padding:0 11px;margin:21px 0 6px;display:block;letter-spacing:.07em}
+nav a{padding:8px 11px;margin-bottom:2px;color:#41586a;display:flex;gap:11px;align-items:center;border-radius:8px;font-size:14px}
+nav a:hover,nav a[aria-current]{background:#dfefed;color:#005e54}
 nav a[aria-current]{font-weight:650}
-nav b{font:12px ui-monospace,monospace;color:var(--teal)}
-aside footer{margin:28px 12px 0;border-top:1px solid var(--line);padding-top:18px}
-main{padding-bottom:36px}
-.search{display:flex;gap:12px;align-items:center;position:sticky;top:0;z-index:2;padding:16px 0;background:var(--paper)}
-.search label{flex:1;display:flex;align-items:center;gap:11px;background:white;border:1px solid #d1dfe7;border-radius:11px;padding:10px 14px;min-width:0;color:var(--muted)}
-.search label:focus-within{border-color:var(--teal);box-shadow:0 0 0 3px #d9efeb}
-.search input{width:100%;min-width:0;border:0;font-size:14px;line-height:1.7;outline:none;color:var(--ink)}
-.search button{font-size:13px;white-space:nowrap}
-#count{color:var(--muted);font-size:13px}
-#count:not(:empty){padding:0 0 16px}
-header{position:relative;overflow:hidden;background:linear-gradient(110deg,#102d45,#143d54 55%,#0d525d);color:white;border-radius:18px;padding:39px 36px;isolation:isolate}
-header svg{position:absolute;right:-5px;bottom:0;width:46%;z-index:-1}
-header .label{color:#84e7d4;margin:0 0 12px;font-weight:600;letter-spacing:.12em}
-h1{text-wrap:balance;font-size:clamp(28px,3vw,38px);line-height:1.28;letter-spacing:.035em;margin:0 0 14px}
-header p{max-width:54%;color:#d8ebf1}
-header a{display:inline-flex;align-items:center;gap:22px;border:1px solid #638d9f;border-radius:8px;color:white;padding:6px 15px;margin-top:20px;font-size:14px}
-header a:hover{background:#ffffff19}
-section{background:white;padding:28px 32px;border:1px solid var(--line);border-radius:16px;margin-top:17px;overflow-wrap:anywhere}
-h2 b{display:grid;place-content:center;color:var(--teal);background:var(--mint);width:35px;height:35px;border-radius:10px;font:600 16px ui-monospace,monospace}
-.path,.columns{display:grid;gap:15px;grid-template-columns:repeat(3,minmax(0,1fr));margin:16px 0 21px}
-.path div,.columns div{border-top:2px solid #9ed9d0;padding-top:10px}
-.path span,.columns span{display:block;color:var(--muted);font-size:14px;margin-top:4px}
-.prompt{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;margin:13px 0;background:#f1f7fa;border-radius:10px}
-.prompt button{display:inline-flex;align-items:center;gap:6px;flex:none;border:1px solid #c8e2df;border-radius:7px;background:white;font-size:13px;padding:4px 11px}
-.prompt button:hover{background:var(--mint)}
-.note,.output{font-size:14px;color:var(--muted);margin-top:12px}
-.output strong{color:var(--teal);margin-right:9px}
-.note{padding:4px 12px;border-left:3px solid #fac563}
-table{border-collapse:collapse;text-align:left;width:100%;font-size:14px;margin:12px 0}
-th,td{padding:9px 13px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+nav b{color:var(--green);font:600 13px var(--mono)}
+nav a[aria-current]::after{content:'';width:6px;height:6px;border-radius:50%;background:#188475;margin-left:auto}
+#menu{display:none}
+main{padding:24px 0 32px;min-width:0;overflow-wrap:anywhere}
+header{position:relative;overflow:hidden;padding:28px 34px;background:linear-gradient(110deg,#102e48 20%,#10445a 64%,#095959);border-radius:17px;color:white;isolation:isolate}
+header svg{width:41%;position:absolute;right:0;bottom:0;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 30%)}
+header small{color:#98e9da;letter-spacing:.09em;font-weight:600;display:block;margin-bottom:5px}
+header p{max-width:65%;color:#deedf2;margin:10px 0 20px}
+header a{display:inline-flex;align-items:center;gap:18px;border-radius:7px;padding:7px 15px;font-size:14px;font-weight:600;color:white;border:1px solid #7ba1ac;margin-right:8px}
+header a:first-of-type{color:#114244;background:#99ecd8;border-color:#99ecd8}
+header a:hover{color:#134b48;background:white}
+.steps{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--line);background:white;border-radius:13px;margin-top:14px;overflow:hidden}
+.steps a{position:relative;padding:13px 12px 14px 20px;color:var(--ink);font-size:15px;line-height:1.6}
+.steps a+a{border-left:1px solid var(--line)}
+.steps a:hover,.steps a:focus-visible{background:var(--pale);outline-offset:-3px}
+.steps a::after{content:"↘";position:absolute;top:10px;right:12px;font-size:18px;color:#367e79}
+.steps i{font-style:normal}
+.steps b{display:block;font:600 13px/1.9 var(--mono);color:var(--green)}
+.steps small{display:block;color:var(--muted);margin-top:2px}
+section{border:1px solid var(--line);background:white;border-radius:15px;margin-top:17px;padding:26px 32px}
+h2 b{color:var(--green);font:600 18px var(--mono);border-right:1px solid #b8cec9;padding-right:13px}
+h2 a{margin-left:auto;color:var(--muted);font-size:13px;font-weight:400;white-space:nowrap}
+h2 a:hover{text-decoration:underline}
+section p{margin-top:9px}
+section p:first-child{margin-top:0}
+.lead{color:#3b566b;font-size:16px;margin:8px 0 14px}
+.prompt{display:flex;gap:16px;justify-content:space-between;align-items:center;margin:10px 0 12px;background:#eef7f5;border:1px solid #cfe7e1;border-radius:9px;padding:13px 15px;color:#153e3f}
+.prompt small{display:block;color:#136961;font-size:12px;letter-spacing:.06em;font-weight:600;margin-bottom:3px}
+.prompt button{display:flex;align-items:center;gap:6px;flex-shrink:0;background:white;color:#016c61;line-height:1.55;padding:6px 11px;border-radius:7px;border:1px solid #a3d6cc;font-size:13px;font-weight:600}
+.prompt button:hover{border-color:var(--green)}
+.note,.alert{border-left:3px solid #e4af57;font-size:14px;color:#5c4d32;background:#fff9ee;border-radius:0 7px 7px 0;padding:10px 14px;margin:15px 0}
+.note{background:#f3f7fa;color:#425b71;border-color:#91b3cf}
+.note strong,.alert strong,.output strong{margin-right:8px}
+.output{color:#40576a;margin:14px 0}
+.output strong{color:var(--green)}
+.options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:15px;margin:14px 0}
+.options div{padding:10px 0 0;border-top:2px solid #a9d6ce}
+.options span{display:block;color:var(--muted);font-size:14px;margin-top:4px}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;margin:15px 0}
+th,td{border-bottom:1px solid var(--line);vertical-align:top;padding:9px 12px;overflow-wrap:anywhere}
+thead{background:#f1f6f8;color:#495f71;font-size:13px}
 th{font-weight:600}
-thead{color:#476377;background:#f1f5f8;font-size:13px}
-details{border-top:1px solid var(--line);margin-top:15px}
+tr:target,tr.focus-row{background:#fff3cd}
+details{border-top:1px solid var(--line);margin-top:18px}
 details+details{margin-top:0}
-summary{font-weight:600;cursor:pointer;display:flex;align-items:center;gap:10px;padding:13px 2px;list-style:none;color:#164661}
+details p:last-child{margin-bottom:15px}
+summary{cursor:pointer;color:#173e56;list-style:none;display:flex;align-items:center;gap:10px;padding:13px 0;font-weight:600;line-height:1.6}
+summary:hover{color:var(--green)}
 summary::-webkit-details-marker{display:none}
-summary::after{content:'＋';font-size:17px;color:var(--teal);margin-left:auto}
-details[open]>summary::after{content:'−'}
-summary small{font-size:12px;color:var(--teal);font-weight:500;border-radius:11px;background:var(--mint);padding:0 9px}
-details p{color:var(--muted);padding:0 0 14px}
+summary small{border-radius:6px;padding:1px 8px;color:var(--green);font-size:12px;font-weight:500;background:var(--pale);white-space:nowrap}
+summary::after{content:"＋";color:var(--green);margin-left:auto;font-size:17px}
+details[open]>summary::after{content:"−"}
+details p{color:#425b70;font-size:14px}
 .params table{table-layout:fixed;margin-top:0}
-.params thead th:first-child{width:38%}
+.params th:first-child{width:37%}
 .params thead th:nth-child(2){width:26%}
-.params th code{display:block;color:var(--muted);font-size:12px;white-space:normal}
+.params th code{display:block;font-size:12px;color:var(--muted);white-space:normal}
 .params td code{white-space:pre-wrap}
 .params td:last-child{color:var(--muted)}
-main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
-#status{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;z-index:5;border-radius:12px;font-size:14px}
-#status:not(:empty){padding:10px 18px}
-@media(max-width:920px){
- .frame{display:block;padding:0 22px}
- aside{position:static;padding:18px 0 0}
- .brand{margin:0 0 13px}
- nav{display:flex;overflow-x:auto;white-space:nowrap;gap:2px}
- nav a{font-size:14px;padding:7px 11px;gap:6px}
- aside footer,nav .label{display:none}
+.tree{border:1px solid var(--line);border-radius:10px;padding:0 18px 12px;font-size:14px;line-height:1.55}
+.tree-top{display:flex;align-items:center;gap:14px;padding:12px 18px;margin:0 -18px 6px;background:#eff7f6;border-radius:10px 10px 0 0}
+.tree-top strong{margin-right:auto;color:#154c50}
+.tree-top button{color:var(--green);font-size:13px;white-space:nowrap}
+.tree-top button:hover{text-decoration:underline}
+.tree details,.tree dl{margin:0 0 0 10px;padding-left:18px;border:0;border-left:1px solid #bfd3dc}
+.tree summary,.tree dl div{position:relative;padding:8px 0}
+.tree summary::before,.tree dl div::before{content:"";position:absolute;left:-19px;top:19px;width:12px;border-top:1px solid #bfd3dc}
+.tree summary{flex-wrap:wrap;gap:2px 13px;padding-right:20px}
+.tree summary::after{position:absolute;right:0;top:6px}
+.tree summary code{font-weight:650;font-size:14px;color:var(--green)}
+.tree summary span{font-weight:500;color:var(--muted)}
+.tree dl div{display:grid;grid-template-columns:minmax(215px,42%) 1fr;gap:14px}
+.tree dl div+div{border-top:1px solid #eff3f6}
+.tree dt{font:13px/1.7 var(--mono);color:#1a5270}
+.tree dd{margin:0;color:#40576a}
+.tree .focus-row,.tree dl div:target{background:#fff3cd}
+.tree details[open]>summary span{color:var(--ink)}
+footer{margin:22px 0 6px;display:flex;justify-content:space-between;gap:14px;font-size:13px;color:var(--muted)}
+footer a{white-space:nowrap}
+#status{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);color:white;font-size:14px;background:#112f46;border-radius:8px;z-index:6}
+#status:not(:empty){padding:10px 15px}
+@media(max-width:1100px){
+ .frame{grid-template-columns:205px minmax(0,1fr);gap:20px;padding:0 18px}
+ .steps a{font-size:14px;padding:10px}
+ section,header{padding:22px}
 }
-@media(max-width:640px){
- .frame{padding:0 13px}
- .search{padding:12px 0}
- header,section{padding:22px 18px;border-radius:14px}
- header svg{opacity:.20;width:65%}
- h1{font-size:clamp(21px,6.4vw,28px)}
- header p{max-width:100%}
+@media(max-width:960px){
+ html{scroll-padding-top:78px}
+ .frame{display:block}
+ main{padding-top:0}
+ aside{position:sticky;padding:12px 0;height:auto;max-height:86vh;background:var(--canvas);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+ .brand{margin:0}.brand small{display:none}
+ .brand svg{width:32px;height:32px}
+ #menu{display:block;padding:6px 12px;border-radius:7px;border:1px solid #cbdde5;background:white;font-size:14px}
+ #finder{width:100%}
+ #find{padding-top:3px}
+ html:not(.js) aside{position:static;max-height:none}
+ .js #menu[aria-expanded="false"]+#finder{display:none}
+ nav{display:grid;grid-template-columns:1fr 1fr;gap:2px;padding-top:8px}
+ nav .group{display:none}
+ nav a{padding:7px;gap:6px}
+ header p{max-width:70%}
+}
+@media(max-width:700px){
  body{font-size:14px}
- h2{font-size:20px}
- .path,.columns{grid-template-columns:1fr;gap:10px;margin-top:10px}
- .path div,.columns div{padding:0 0 0 10px;border-top:0;border-left:2px solid #9ed9d0}
- .prompt{padding:10px;gap:8px;flex-wrap:wrap}
- .prompt button{margin-left:auto}
- th,td{padding:8px 6px;font-size:13px}
+ .frame{padding:0 12px}
+ h1{font-size:26px}h2{font-size:20px}
+ h2 a{font-size:12px}
+ section,header{padding:18px 16px;border-radius:12px;margin-top:12px}
+ header{margin-top:0}
+ header svg{opacity:.2;width:70%}
+ header p{max-width:100%}
+ header a{padding:6px 10px;gap:9px;font-size:13px;margin-right:3px}
+ .lead{font-size:15px}
+ .steps{grid-template-columns:repeat(5,minmax(0,1fr))}
+ .steps a{padding:8px 0;text-align:center;font-size:13px}
+ .steps a::after,.steps small,.steps i{display:none}
+ .prompt{flex-wrap:wrap;gap:9px;padding:12px}
+ th,td{padding:8px}
+ .params table,.params tbody,.params tr,.params th,.params td{display:block;width:auto!important}
  .params thead{display:none}
- .params table,.params tbody,.params tr,.params td,.params th{display:block}
- .params tr{padding:9px 5px;border-bottom:1px solid var(--line)}
- .params td,.params th{border:0;padding:2px}
- .params td:nth-child(2)::before{content:"默认值  ";color:var(--muted)}
+ .params tr{padding:9px 4px;border-top:1px solid var(--line)}
+ .params th,.params td{border:none;padding:2px}
+ .params td::before{content:'默认值';margin-right:9px;font-size:12px;color:#576d7d}
+ .params td:last-child::before{content:'取值规则'}
+ .tree{padding:0 10px 10px}
+ .tree-top{padding:10px;margin:0 -10px 6px;gap:8px;flex-wrap:wrap}
+ .tree details,.tree dl{margin-left:2px;padding-left:10px}
+ .tree summary::before,.tree dl div::before{left:-11px;width:7px}
+ .tree summary span{flex-basis:100%;font-size:13px}
+ .tree dl div{grid-template-columns:1fr;gap:2px}
+ .tree dt{font-size:12px}
+ #status{width:max-content;max-width:90vw}
+}
+@media print{
+ aside,.prompt button,h2 a,footer a,header a,#status{display:none}
+ .frame{display:block;padding:0}
+ body,header{background:white}
+ header,header p,header small{color:var(--ink)}
+ section,h2,table,.prompt{break-inside:avoid}
 }
 </style>
 </head>
-<body>
+<body id="home">
 <div class="frame">
 <aside>
 <a class="brand" href="#home">
-<svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#153b52"/><path d="M11 28V22M20 28V17M29 28V11" stroke="#85e6d4" stroke-width="5" stroke-linecap="round"/></svg>
-<span><strong>风控建模</strong><small>AIWork · 操作手册</small></span></a>
-<nav aria-label="章节导航">
-<a href="#home" aria-current="location">快速开始</a>
+<svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#143b51"/><path d="M10 27L16 20L22 24L30 12" stroke="#9ff0d8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="30" cy="12" r="3.4" fill="#9ff0d8"/></svg>
+<span><strong>风控建模</strong><small>AIWork · 操作手册</small></span>
+</a>
+<button id="menu" hidden type="button" aria-controls="finder" aria-expanded="false">目录与搜索</button>
+<div id="finder">
+<div id="find" role="search" hidden>
+<label><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+<input type="search" aria-label="搜索手册" id="search" autocomplete="off" placeholder="搜索章节、参数或文件"></label>
+</div>
+<div id="matches" hidden></div>
+<nav aria-label="手册章节">
+<a href="#start">快速开始</a>
 <a href="#data">准备数据</a>
-<span class="label">建模环节</span>
+<span class="group"><small>建模流程</small></span>
 <a href="#quality"><b>01</b>数据质量分析</a>
 <a href="#split"><b>02</b>数据清洗与切分</a>
 <a href="#features"><b>03</b>特征筛选</a>
 <a href="#train"><b>04</b>模型训练</a>
 <a href="#evaluate"><b>05</b>模型评估</a>
-<span class="label">使用帮助</span>
-<a href="#help">报告与常见问题</a>
+<span class="group"><small>使用帮助</small></span>
+<a href="#rules">参数与重跑</a>
+<a href="#files">报告与文件</a>
+<a href="#directory">沙箱项目目录树</a>
+<a href="#help">常见问题</a>
 </nav>
-<footer>离线可读 · 无需联网</footer>
+</div>
 </aside>
 <main>
-<div class="search" role="search">
-<label><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
-<input id="search" aria-label="搜索手册" type="search" placeholder="搜索步骤或参数，如 缺失率、IV"></label>
-<button type="button" id="reset" hidden>清除搜索</button>
-</div>
-<div id="count" role="status"></div>
-<header id="home">
-<svg viewBox="0 0 390 250" aria-hidden="true" fill="none">
-<defs><pattern id="dot" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#c0fff0" opacity=".22"/></pattern>
-<linearGradient id="bars" x2="0" y2="1"><stop stop-color="#8df3dc" stop-opacity=".67"/><stop offset="1" stop-color="#66d5cb" stop-opacity="0"/></linearGradient></defs>
-<rect x="30" width="360" height="250" fill="url(#dot)"/>
-<g fill="url(#bars)"><rect x="60" y="188" width="30" height="62" rx="5"/><rect x="106" y="151" width="30" height="99" rx="5"/><rect x="152" y="105" width="30" height="145" rx="5"/><rect x="198" y="70" width="30" height="180" rx="5"/><rect x="244" y="99" width="30" height="151" rx="5"/><rect x="290" y="138" width="30" height="112" rx="5"/><rect x="336" y="162" width="30" height="88" rx="5"/></g>
-<path d="M4 98 C100 105 97 136 165 147 S271 195 390 201" stroke="#fff" stroke-width="2.5"/>
-<g stroke="white" stroke-width="2" fill="#119992"><circle cx="75" cy="113" r="5"/><circle cx="165" cy="147" r="5"/><circle cx="260" cy="175" r="5"/><circle cx="351" cy="198" r="5"/></g>
+<header>
+<svg viewBox="0 0 360 228" aria-hidden="true" fill="none">
+<defs><pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><path d="M26 0H0V26" stroke="#c2fff8" opacity=".16"/></pattern>
+<linearGradient id="bar" x2="0" y2="1"><stop stop-color="#92f4d7" stop-opacity=".8"/><stop offset="1" stop-color="#46cbb6" stop-opacity=".10"/></linearGradient>
+</defs>
+<rect x="26" width="334" height="228" fill="url(#grid)"/>
+
+<g fill="url(#bar)"><rect x="82" y="170" width="21" height="70" rx="4"/><rect x="114" y="152" width="21" height="88" rx="4"/><rect x="146" y="122" width="21" height="118" rx="4"/><rect x="178" y="85" width="21" height="155" rx="4"/><rect x="210" y="54" width="21" height="186" rx="4"/><rect x="242" y="88" width="21" height="152" rx="4"/><rect x="274" y="139" width="21" height="101" rx="4"/><rect x="306" y="175" width="21" height="65" rx="4"/></g>
+<path d="M46 74L92 80L124 79L156 100L188 105L220 126L252 141L284 163L316 168L370 187" stroke="#fafcee" stroke-width="2.4"/>
+<g fill="#0c555c" stroke="#fafcee" stroke-width="2"><circle cx="92" cy="80" r="4"/><circle cx="156" cy="100" r="4"/><circle cx="220" cy="126" r="4"/><circle cx="284" cy="163" r="4"/></g>
 </svg>
-<div class="label">AIWork　/　风控二分类</div>
-<h1>第一次建模，<span style="white-space:nowrap">从哪里开始？</span></h1>
-<p>先准备建模数据，上传文件或提供本地路径。已有项目可复用已上传的数据。用自然语言描述目标，每完成一个环节就能看到一份报告。</p>
-<a href="#data">查看数据要求 <span aria-hidden="true">↓</span></a>
+<small>AIWork　/　行内操作手册</small>
+<h1>风控建模使用指南</h1>
+<p>先准备一份带好坏标签的样本表。在 AIWork 里选好项目，说明想做哪一步，核对参数后确认执行。每完成一步，就能打开一份完整报告。</p>
+<a href="#start">快速开始 <span aria-hidden="true">↓</span></a>
+<a href="#data">查看数据要求</a>
 </header>
-<section id="start">
-<h2>在对话里开始</h2>
-<div class="path">
-<div><strong>1　选定项目</strong><span>仅引用建模 Skill 时，助手会查询个人沙箱中的项目并给出指引，不会自行创建或建模。</span></div>
-<div><strong>2　核对需求</strong><span>核对项目、执行范围、参数和重跑影响，选择“确认执行”或“修改需求”。</span></div>
-<div><strong>3　确认执行</strong><span>确认后按清单顺序执行。多个环节一次确认，逐步查看结果。若要中止，可要求停止任务。</span></div>
+<div class="steps" aria-label="跳转到建模环节">
+<a href="#quality"><b>01</b><strong><i>数据</i>质量分析</strong><small>样本是否可用</small></a>
+<a href="#split"><b>02</b><strong><i>数据</i>清洗<i>与</i>切分</strong><small>如何留出测试集</small></a>
+<a href="#features"><b>03</b><strong>特征筛选</strong><small>保留哪些变量</small></a>
+<a href="#train"><b>04</b><strong>模型训练</strong><small>如何选择模型</small></a>
+<a href="#evaluate"><b>05</b><strong>模型评估</strong><small>风险排序如何</small></a>
 </div>
-<p><strong>新建或继续项目，可以这样说</strong></p>
-<div class="prompt"><span>新建“消费贷测试”项目，上传附件 data.csv，先做数据质量分析，再根据结果给出切分建议。</span></div>
-<div class="prompt"><span>继续“消费贷测试”项目，只查看已完成的环节和下一步建议。</span></div>
-<p class="note">将示例中的项目名换成自己的。也可把附件换成客户端可读取的本地文件路径。回复建议序号只表示提出需求，确认准备项目后还需核对并确认建模清单。</p>
+<section id="start">
+<h2>快速开始</h2>
+<p class="lead">在 AIWork 引用 <code>$risk-modeling</code>，选择下面一种说法。把项目名和数据来源换成自己的。</p>
+<div class="prompt"><div><small>新建项目</small><span>新建“消费贷测试”项目，上传附件 data.csv，先做数据质量分析，再根据结果给出切分建议。</span></div></div>
+<div class="prompt"><div><small>继续已有项目</small><span>继续“消费贷测试”项目，查看当前进度，告诉我哪些结果仍然有效，暂不执行。</span></div></div>
+<p>也可以直接提供 AIWork 能读取的本地文件路径。忘了项目名时，只引用技能即可查询个人沙箱中的项目。此时不会读取业务数据或开始建模。</p>
+<p class="note"><strong>确认前看什么</strong>先核对项目和数据位置，再看执行环节、默认值与本次执行值。选“修改需求”可补充或纠正参数。选“确认执行”后，程序在行内远程沙箱运行。</p>
 </section>
 <section id="data">
 <h2>准备数据</h2>
-<p>将主数据命名为 <code>data.csv</code>、<code>data.parquet</code> 或 <code>data.feather</code>，同一项目只放一种。通过聊天附件或客户端支持的文件路径指定来源，核对目标项目的 <code>data/</code> 目录。</p>
-<table><thead><tr><th>必备列</th><th>含义</th><th>示例</th></tr></thead><tbody>
+<p class="lead">主表放在项目的 <code>data/</code> 目录。文件名使用 <code>data.csv</code>、<code>data.parquet</code> 或 <code>data.feather</code>，只保留一种格式。</p>
+<table><thead><tr><th>必备列</th><th>填写要求</th><th>示例</th></tr></thead><tbody>
 <tr><th scope="row"><code>id</code></th><td>样本标识</td><td>A001</td></tr>
 <tr><th scope="row"><code>date</code></th><td>样本日期，8 位年月日</td><td>20250101</td></tr>
-<tr><th scope="row"><code>label</code></th><td>二分类标签，1 为坏样本，0 为好样本</td><td>1</td></tr>
+<tr><th scope="row"><code>label</code></th><td>坏样本为 1，好样本为 0</td><td>1</td></tr>
 <tr><th scope="row"><code>channel</code></th><td>渠道名称</td><td>APP</td></tr>
 </tbody></table>
-<p>其余列放候选特征。外部验证数据可命名为 <code>oot_main.csv</code> 等 <code>oot_*</code> 文件，保持字段一致。若要显示中文特征名，可一并提供 <code>feature_dict.csv</code>，用 <code>Feature</code> 存原始列名，<code>feature_cn</code> 存对应中文名，每个特征一行。</p>
-<div class="prompt"><span>把附件上传到当前项目，遇到同名文件先停。只准备数据，暂不建模。</span></div>
+<p>其余列放候选特征。先核对标签方向，确保各期的违约定义与观察期一致。切分前请排除申请时尚不可知的字段，以免模型提前读到结果。</p>
+<details><summary>如何补充跨期验证样本和特征中文名？</summary>
+<p>把外部验证集命名为 <code>oot_main.csv</code> 等 <code>oot_*</code> 文件，保持字段与主表一致。它与从主表切出的测试集分别统计。</p>
+<p>将中文名称存入 <code>feature_dict.csv</code>，用 <code>Feature</code> 存原始列名，<code>feature_cn</code> 存对应中文名，每个特征一行。</p></details>
 </section>
 <section id="quality">
 <h2><b>01</b>数据质量分析</h2>
-<p>先看样本量、日期覆盖和标签分布。关注高缺失特征，以及不同月份、渠道的违约率差异。若发现标签方向错误，先核实数据再切分。</p>
+<p class="lead">主表就绪后，先判断样本是否适合建模。核对日期覆盖、重复 ID、灰样本、特征缺失，以及各渠道和月份的违约率。</p>
 <div class="prompt"><span>仅做数据质量分析，保留默认缺失标记，再把数值和文本形式的 -8888 都算作缺失。</span></div>
-<p class="output"><strong>看报告</strong>先看样本量、日期覆盖和特征概况。渠道与月份分别展示样本量和违约率。若某月坏率跳升，先看图下的样本数和坏样本数，再核实该月数据是否完整。</p>
+<p><strong>常用调整</strong>　补充缺失值标记，选择是否生成数据质量 Excel 和统计 CSV。先确认特殊负值的业务含义。</p>
+<p class="output"><strong>读报告</strong>查看样本时间范围和有效标签数。如果某月坏率明显跳升，先看当月的样本量和坏样本数，再核对标签观察期是否完整。</p>
 <!-- data_analysis 开始 -->
 <details class="params"><summary>可调整参数<small>3 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
 <tr><th scope="row">缺失值标记<code>missing_list</code></th><td><code>[-9999, -9998, -9997, -9996, &quot; &quot;, &quot;-9999&quot;, &quot;-9998&quot;, &quot;-9997&quot;, &quot;-9996&quot;]</code></td><td>非空列表，保留所需数值和文本标记</td></tr>
@@ -188,15 +278,15 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 </section>
 <section id="split">
 <h2><b>02</b>数据清洗与切分</h2>
-<p>质量分析通过后，可保留指定渠道，设置缺失填充值，再选择如何划分训练与测试样本。</p>
-<div class="columns">
-<div><strong>按日期顺序</strong><span>默认按时间排序，较晚的 20% 留作测试。</span></div>
-<div><strong>按日期范围</strong><span>给出训练与测试的起止日期。两端都包含，区间不能重叠。</span></div>
-<div><strong>随机切分</strong><span>指定测试占比和随机种子，便于重复核对。</span></div>
+<p class="lead">数据质量分析完成后，确定要保留的渠道、缺失填充值和切分方法。默认保留全部渠道，以 -9999 填充缺失值。</p>
+<div class="options">
+<div><strong>按日期顺序</strong><span>默认按日期排序，后 20% 的样本留作测试。</span></div>
+<div><strong>指定日期范围</strong><span>分别给出训练与测试的起止日期。两端都包含，区间不能重叠。</span></div>
+<div><strong>随机切分</strong><span>可改测试占比和随机种子。仍需另外验证跨期表现。</span></div>
 </div>
-<div class="prompt"><span>按日期顺序切分数据，最后 25% 作为测试集，其他参数默认。</span></div>
-<p class="output"><strong>看报告</strong>先核对清洗前后数量和测试期日期，再切换数据集查看坏率变化是否集中在某个月。若 PSI 数据复用了测试集或跨期样本，不要把它当成额外一组验证样本。</p>
-<p class="note">模板日期仅在按日期范围切分时使用，须按本项目数据指定。<code>oot_split_range</code> 划出的是主数据测试集。若有外部 <code>oot_main</code>，优先用它计算 PSI，否则通常沿用测试集，也可为日期切分单独指定 PSI 区间。</p>
+<div class="prompt"><span>按日期顺序清洗切分，最后 25% 作为测试集，其他参数默认。</span></div>
+<p class="output"><strong>读报告</strong>核对清洗前后数量、各集实际起止日和好坏样本分布。对照月度明细，判断坏率差异是否集中在某个月。计算 PSI 复用的样本不重复计入验证样本量。</p>
+<p class="note">模板中的日期仅用于指定日期范围的切分。<code>oot_split_range</code> 控制主表测试区间，外部验证数据另行上传。PSI 的实际来源以报告为准。</p>
 <!-- data_clean_split 开始 -->
 <details class="params"><summary>可调整参数<small>8 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
 <tr><th scope="row">训练集时间范围<code>train_split_range</code></th><td><code>[20230401, 20240228]</code></td><td>起止日期，均包含，按年月日写 8 位数字</td></tr>
@@ -212,11 +302,11 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 </section>
 <section id="features">
 <h2><b>03</b>特征筛选</h2>
-<p>在清洗和切分完成后，按区分能力（IV）、分布稳定性（PSI）、缺失率和数值特征相关性筛选。可选 Null Importance，也可明确给出人工名单。</p>
+<p class="lead">切分完成后，从候选变量中选出有区分能力、跨期分布相对稳定的一组，减少高度相关的重复信息。</p>
 <div class="prompt"><span>仅筛选特征，将 IV 阈值设为 0.05、PSI 阈值设为 0.1，其余使用默认值。</span></div>
-<p class="output"><strong>看报告</strong>从筛选流程看各步剩余数量。在 IV 前 10 名表中，结合 PSI 和缺失率挑选需要复核的变量。点选有分箱数据的特征，观察坏率差异是否集中在少数样本上。训练后的重要性另看第 4 步。</p>
-<p class="output"><strong>看筛选复核</strong>“筛选统计与复核”合并展示指标极值、单一值占比和落选依据。标准筛选有记录时，对照入选变量中最低的 IV、最高的 PSI 和最高的缺失率与各自阈值。再看未入选变量中 IV 最高的 3 项及其筛选记录。未记录原因的变量，需进一步核实。</p>
-<p class="note">非空人工名单会替代常规筛选。列名要完整，不含四个必备列。Top N 只在启用 Null Importance 时适用。</p>
+<p><strong>常用调整</strong>　默认 IV 阈值 0.02、PSI 阈值 0.2、缺失率阈值 90%、相关性阈值 0.8。可选 Null Importance，启用后才使用 Top N。</p>
+<p class="output"><strong>筛选复核</strong>先看各步保留数量，再对照高 IV 落选变量的记录。点选有分箱数据的特征，检查坏率差异是否集中在少量样本或缺失箱。实际入模名单以第 4 步为准。</p>
+<details><summary>怎样指定入模候选名单？</summary><p>提供完整原始列名，不能包含 id、date、label、channel。非空人工名单会替代常规筛选。若名单包含高度相关或跨期变化较大的变量，建议先核实原因。</p></details>
 <!-- feature_select 开始 -->
 <details class="params"><summary>可调整参数<small>7 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
 <tr><th scope="row">IV阈值<code>iv_thresh</code></th><td><code>0.02</code></td><td>数值，≥0 且 ≤1</td></tr>
@@ -231,27 +321,23 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 </section>
 <section id="train">
 <h2><b>04</b>模型训练</h2>
-<p>有有效入选特征后，选择一种算法。只要求训练时不会自动启动评估。</p>
-<div class="columns">
-<div><strong>LightGBM</strong><span>默认直接训练。可用 Optuna 寻优，查看各集表现、特征重要性和分箱。</span></div>
-<div><strong>AutoGluon</strong><span>设置训练时间预算，通过排行榜比较模型。后续评估需保存模型。</span></div>
-<div><strong>LR 评分卡</strong><span>可改分箱方法、细筛阈值、回归准则和分数刻度，查看分箱与评分明细。</span></div>
-</div>
-<div class="prompt"><span>只训练 LightGBM，关闭寻优，树的数量设为 50，其他参数默认。</span></div>
-<div class="prompt"><span>训练 AutoGluon，时间预算 600 秒，保存模型以便后续评估。</span></div>
+<p class="lead">已有有效的入选特征后，选择训练方式。先确认目标是用指定参数直接训练，还是让程序比较多组候选。</p>
+<div class="options"><div><strong>直接训练 LightGBM</strong><span>默认关闭寻优。可指定树数、学习率、叶节点数等参数。</span></div><div><strong>LightGBM 寻优</strong><span>用 Optuna 搜索多组参数。可改次数、目标和搜索范围。</span></div><div><strong>LR 评分卡</strong><span>可调整分箱、逐步回归和分数刻度，查看变量分箱及评分明细。</span></div></div>
+<p class="alert"><strong>AutoGluon 暂不开放</strong>当前行内测试沙箱未安装 AutoGluon，相关训练和评估参数仅供查阅。</p>
+<div class="prompt"><span>训练 LightGBM，开启单目标寻优，以测试集 KS 为目标，尝试 10 次。</span></div>
 <div class="prompt"><span>训练 LR 评分卡，采用等频分箱，按 AIC 做逐步回归。</span></div>
-<p class="output"><strong>看最终模型</strong>先看实际采用的模型在各集的表现。开启寻优时，默认看本次推荐模型，有回退提示时先核对备选模型未满足的条件。只有记录了选解编号，才能确定采用了哪一次试验。</p>
-<p class="output"><strong>看参数和排序</strong>LightGBM 关键参数旁有针对本次取值的 AI 解读，仅供参考。概率等频十分箱按预测风险分组，检查每箱坏率是否有序。转分后的区间分布在第 5 步查看。</p>
-<p class="output"><strong>看特征</strong>LightGBM 按全模型分裂总次数计算重要性占比。点选前 15 名中的特征可查看已有分箱的样本数和坏率，优先显示中文名。评分卡使用训练时的分箱，AutoGluon 显示实际排名。</p>
-<p class="output"><strong>看寻优过程</strong>在训练结果末尾的曲线上悬停查看 KS，点击节点查看该次试验的参数及 Lift 等指标。曲线峰值未必对应最终模型，点击只切换明细。</p>
-<details><summary>想用某次试验的参数重训？</summary>
-<p>点选试验后，若有可复用的参数，可一键复制重训提示词并发给 AIWork。核对项目、参数和覆盖范围，确认后关闭寻优，仅用指定参数重新训练 LightGBM。早停等因素可能影响结果。同一项目重训会替换原模型，并使原评估失效。</p>
-</details>
-<details><summary>什么时候使用寻优参数？</summary>
-<p>仅适用于开启寻优的 LightGBM。单目标指定 1 项，多目标指定 2 至 3 项。数据集选 test 或已有外部 OOT，未指定时使用程序默认目标。搜索参数可给固定值、上下界或上下界加正步长。直接训练与寻优的树数分开设置。</p>
-<p>试验约束检查训练 KS 减测试 KS 的差值。最终选解优先用 oot_main，否则用 test。无合格候选时可能回退，阈值不能保证最终模型一定满足。参与选解的样本不能再当作从未使用的独立验证样本。</p>
-<div class="prompt"><span>训练 LightGBM，开启单目标寻优，目标是测试集 KS，尝试 5 次。</span></div>
-</details>
+<p class="output"><strong>读报告</strong>先看“模型训练设置”中的入模特征。开启寻优时，核对优化目标和最终选解数据集，再看可行解数量及本次推荐模型。比较测试集和跨期集的 KS、AUC，检查概率等频十分箱的坏率顺序。点选重要特征可查看已有的单变量分箱。</p>
+<p class="alert"><strong>重训前下载</strong>训练开始时会清理上次的完整寻优记录，即使新训练未启用寻优或执行失败也可能无法取回。若要保留，请先下载 CSV，再确认重训。</p>
+<div class="prompt"><span>帮我下载本项目最近一次模型训练的完整寻优记录 optuna_trials.csv。</span></div>
+<details><summary>寻优目标、可行解和推荐模型有什么区别？</summary>
+<p>单目标指定 1 项，多目标指定 2 至 3 项。可选测试集或已有的跨期集。多目标模式未指定指标时，默认在测试集上最大化 KS 和高风险 10% Lift，同时最小化低风险 10% Lift。</p>
+<p>最终选解优先看 <code>oot_main</code>，没有时看测试集。可行解还要满足 KS 差、单调性和稳定性等条件。KS 差按训练集减对照集计算。没有合格候选时可能采用备选模型，请复核未满足的条件。参与选解的数据不能再当作独立验证依据。</p>
+<p>直接训练的树数与寻优的树数范围分别设置。存在复现文件时，其中的特征名单或参数可能覆盖本次设置，需在确认前核对。</p></details>
+<details><summary>如何比较寻优试验、复用某次参数？</summary>
+<p>点 ⓘ 查看达标标准，切换至“未达标复核”可查看落选原因。两组各按选解集 KS 从高到低最多展示 <strong>30 个试验</strong>。若推荐试验排在第 30 名后，会保留前 29 名和推荐试验。图旁的筛选说明列出排除和合并情况。后台统计和选模使用全量记录。</p>
+<p>横轴是训练集 KS 减去选解集 KS，纵轴是选解集 KS。两个值在图上相同的试验共用一个点，模型参数仍可能不同。<strong>圆点中的 4 表示 4 个试验</strong>，已计入这组的 30 个名额。没有数字的点代表 1 个试验。悬停查看 KS，点击节点后切换试验编号，即可分别核对指标和参数。</p>
+<p>浏览试验不会改变最终模型。需要重训时，可一键复制重训提示词并发送给 AIWork，核对数据、特征顺序、程序版本和参数，确认后关闭寻优重新训练。</p></details>
+<h3>参数速查</h3>
 <!-- model_train 开始 -->
 <details class="params"><summary>通用参数<small>6 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
 <tr><th scope="row">模型算法<code>model_select</code></th><td><code>&quot;LightGBM&quot;</code></td><td>LightGBM / AutoGluon / LrScorecard</td></tr>
@@ -310,17 +396,13 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 </section>
 <section id="evaluate">
 <h2><b>05</b>模型评估</h2>
-<p>默认评估本项目刚训练的模型。先用 AUC、KS 比较区分能力，再看 PSI 和分箱排序。选择 AutoGluon 的指定模型时，请提供本轮排行榜里的完整名称。</p>
+<p class="lead">沿用当前有效的训练模型，比较各集的区分能力、分布稳定性和风险排序。LightGBM 的主评估集优先使用 oot_main，否则使用测试集。</p>
 <div class="prompt"><span>评估刚训练的 LightGBM，按风险等频分 10 箱，转分使用默认参数，不生成评估 Excel。</span></div>
-<p class="output"><strong>看排序</strong>试算区上方是本次正式模型在各独立集的风险排序，不随试算改变。各集按风险从高到低独立分箱，同一箱号的边界可能不同。累计 Lift 为前若干箱累计坏率除以该集整体坏率。渠道明细可按需询问。</p>
-<p class="output"><strong>看转分</strong>主评估集优先使用 oot_main，否则用 test。分数切点留空时自动划分，和风险排序的分箱数分别设置。结合样本占比与坏率两列的色阶查找重点分数段，再核对样本数和坏样本数。</p>
-<div class="prompt"><span>只查看已有评估结果中测试集 APP 渠道的分箱排序，不重新运行。</span></div>
-<details open><summary>如何离线试算分数？</summary>
-<p>打开 LightGBM 或 AutoGluon 的评估 HTML，先看本次正式结果。在试算区选一个数据集，调整基准分 p0、赔率翻倍分数 pdo、基准好坏赔率 theta 和分数切点。比较分数段的样本占比与坏率，随时可以恢复原值。</p>
-<p>试算只改变当前浏览器内所选数据集的展示，不联网，不改项目配置。可一键复制当前转分设置，发给 AIWork。提示词只包含三项转分参数和分数切点，其他设置按新需求处理。若需评估特定的 AutoGluon 候选模型，请另附模型名。核对项目、模型和参数，确认后仅重新评估（第 5 步）。主评估集不随预览切换。LightGBM 生成评估 Excel 时包含复现拟合。评分卡沿用训练刻度。</p>
-<p>试算需要本次评估生成的数据。报告已内嵌所需统计，无需另取数据文件。相同概率的样本合并后，单个样本的分组仍可能透露标签，请按行内业务数据要求保管报告。</p>
-</details>
-<p class="note">LightGBM 默认生成评估 Excel，会额外拟合一次做复现验证，不替换训练模型。关闭该开关可跳过这次拟合。LR 评分卡复用训练报告，调整分箱或评分刻度请回到训练环节。</p>
+<p class="output"><strong>读报告</strong>先看测试和跨期表现，再看高风险组集中了多少坏样本。各数据集独立分箱，累计 Lift 是前若干箱累计坏率除以该集整体坏率。分数切点与风险分箱数分别设置。</p>
+<details><summary>如何离线试算并应用新的转分参数？</summary>
+<p>在有试算数据的 LightGBM 报告中选择数据集，调整基准分 p0、赔率翻倍分数 pdo、基准好坏赔率 theta 和分数切点。结合样本占比与坏率两列的色阶，核对每个区间的样本数和坏样本数。</p>
+<p>正式模型的风险排序不随试算改变。浏览器预览不改项目配置。可一键复制当前转分设置，发送给 AIWork，确认后仅重新评估。试算统计已内嵌在 HTML，单样本分组仍可能透露标签，请按项目数据权限保管。</p></details>
+<p class="note">LightGBM 默认生成评估 Excel，会额外拟合一次验证复现情况，原模型不变。LR 评分卡评估复用训练报告。若要改评分卡刻度或分箱，请回到训练环节。AutoGluon 评估暂不开放。</p>
 <!-- model_eval 开始 -->
 <details class="params"><summary>可调整参数<small>9 项</small></summary><table><thead><tr><th>参数</th><th>模板默认值</th><th>可选值与规则</th></tr></thead><tbody>
 <tr><th scope="row">评估模型类型<code>eval_model_type</code></th><td><code>null</code></td><td>LightGBM / AutoGluon / LrScorecard，可留空</td></tr>
@@ -335,90 +417,384 @@ main footer{margin:25px 3px;display:flex;justify-content:space-between;gap:12px}
 </tbody></table></details>
 <!-- model_eval 结束 -->
 </section>
-<section id="help">
-<h2>报告与常见问题</h2>
-<details open><summary>如何拿到完整报告和参数？</summary>
-<p>质检会说明日期范围和灰样本情况，切分后可以对照各组好坏样本。筛选后能看到拟入模名单，训练和评估后可以对照各数据集的模型表现。打开本步的 HTML 产物卡，在 AI 分析（仅供参考）中查看判断依据、证据是否可靠、异常可能带来的风险，以及优先复核的对象和验证方法。模型能否上线仍须单独验证。</p>
-<p>展开参数区和文件区，可核对完整设置与本步文件的用途。其他文件按需下载。报告中的复制按钮只提供提示词，浏览器限制复制时可手动复制。把内容发给 AIWork 后，仍需核对需求并确认执行。</p>
-<div class="prompt"><span>上次对话中断了，帮我检查本次任务，补发还没收到的报告，不要重跑。</span></div>
-</details>
-<details><summary>这次只调缺失率，上次修改的 IV 还有效吗？</summary>
-<p>同一份待确认需求可以反复修改。每次独立执行都从该环节模板开始，只调缺失率时，IV 和 PSI 恢复默认。若想继续使用之前的值，请在本次需求里明确列出。只预览或取消不会写入配置。</p>
-</details>
-<details><summary>可以一次跑完几个环节吗？</summary>
-<p>可以。先检查前置结果，再核对一次完整清单。重跑会替换该环节原产物，并使相关下游结果过期。若想保留旧结果，可使用新项目重新准备数据。</p>
-<div class="prompt"><span>在已完成清洗切分的项目中，按默认参数依次筛选特征、训练 LightGBM 并评估。</span></div>
-</details>
-<details><summary>断开会话或执行失败后怎么办？</summary>
-<p>说明项目名，先查询状态。任务仍在运行时可继续查看。文件已取回但没有显示时，仅需补发文件卡。后续环节失败不影响前面已收到的报告。已中断的训练不支持断点续训。</p>
-</details>
-<details><summary>五个环节以外的分析怎么做？</summary>
-<p>先说明目的、输入和期望输出。已有结果无法满足时，可申请项目自定义脚本。先核对完整代码和读写范围，确认后在当前项目的沙箱内执行，脚本和结果留在项目内。</p>
-</details>
+<section id="rules">
+<h2>参数与重跑</h2>
+<p class="lead">每次新需求从本版默认模板开始。要继承上次设置，请在提出需求时说清楚。</p>
+<div class="prompt"><div><small>恢复默认，只改一项</small><span>重新筛选特征，缺失率阈值改为 80%，其他参数恢复默认。</span></div></div>
+<div class="prompt"><div><small>保留上次已验证的设置</small><span>沿用本项目上次成功的特征筛选参数，只把缺失率阈值改为 80%。</span></div></div>
+<p>第一种写法会将 IV 和 PSI 分别恢复到 0.02 和 0.2。第二种写法只继承同项目、同环节可核实的上次成功值。找不到原记录时，请明确补充需要的值。</p>
+<p>修改同一份待确认需求时，可继续补充前面说过的内容。请核对确认清单中全部非默认项及来源。预览或取消不会写入参数、清理结果或开始训练。</p>
 </section>
-<footer><span>风控建模操作手册 · 参数以本次确认清单为准</span><a href="#home">返回顶部 ↑</a></footer>
+<section id="files">
+<h2>报告与文件</h2>
+<p class="lead">每完成一个环节，打开对应的 HTML 产物卡。先读报告概览，再展开参数和文件清单。AI 分析仅供参考，判断依据需结合样本范围和原始指标复核。</p>
+<p><strong>当前报告</strong>　工作区按项目保留各环节最新的有效 HTML。文件名包含环节和完成时间，例如 <code>04_模型训练_20261228_143015.html</code>。</p>
+<p><strong>历史报告</strong>　同环节被替换的旧报告、因上游重跑而失效的下游报告移入项目的 <code>历史/</code>。如仅重训，原评估随即失效，请再次评估新模型。若客户端未能移动文件，请查看过期提示。</p>
+<p><strong>原始产物</strong>　模型、Excel 和完整 CSV 留在沙箱，按需下载。历史 HTML 只保留当时嵌入的内容，不会备份完整寻优 CSV。</p>
+</section>
+<section id="directory">
+<h2>沙箱项目目录树</h2>
+<p class="lead">在沙箱的项目目录下，点开文件夹查看用途，或直接搜索文件名。目录按本版程序整理，实际文件取决于已完成的环节、所选算法和输出选项。</p>
+<p class="note"><strong>查找文件</strong>看报告先打开 AIWork 工作区的 HTML。查模型、样本或完整寻优记录，展开 <code>outputs/</code>。查原始统计，展开 <code>results/</code>。下方的 <code>*</code> 和花括号代表可变名称。</p>
+<div class="tree">
+<div class="tree-top"><strong>沙箱 / 项目名 /</strong><button hidden type="button" id="expand-folders">全部展开</button><button hidden type="button" id="close-folders">全部收起</button></div>
+<details><summary><code>data/</code><span>项目输入 · 初次建模只需主表</span></summary>
+<dl>
+<div><dt>data.csv</dt><dd>主数据。也可用 data.parquet 或 data.feather，三种格式只放一种。</dd></div>
+<div><dt>oot_*.csv</dt><dd>可选的外部验证集，同样支持三种格式。oot_main 优先作为主验证集，可再提供 oot_1 等。</dd></div>
+<div><dt>feature_dict.csv</dt><dd>可选的特征字典。Feature 对应原列名，feature_cn 对应中文名，old_feature 用于对照旧模型字段。</dd></div>
+<div><dt>*.pkl、*.pmml</dt><dd>可选的基线模型。仅放入可信的旧模型文件，供质检核对字段、切分后对比表现。</dd></div>
+<div><dt>null_importance_config.json</dt><dd>可选的特征筛选配置。启用 Null Importance 时可指定基础特征、分层候选池和模型参数。</dd></div>
+<div><dt>model_train_spec_lightgbm.json</dt><dd>可选的 LightGBM 复现输入。指定的特征优先于筛选名单，非空模型参数会跳过寻优。</dd></div>
+<div><dt>model_train_spec_lrscorecard.json</dt><dd>可选的 LR 评分卡复现输入。指定的特征或参数会影响本轮训练，确认前请核对。</dd></div>
+</dl>
+<details><summary><code>mapping/</code><span>可选 · 评估阶段的字段映射</span></summary>
+<dl>
+<div><dt>三方总表20260624.csv</dt><dd>把三方数仓字段映射为风控变量名。</dd></div>
+<div><dt>人行总表20260119.csv</dt><dd>把人行数仓字段映射为风控变量名。</dd></div>
+<div><dt>模型特征总表_1783477836.csv</dt><dd>补充模型特征的风控变量名和中文名。</dd></div>
+</dl>
+</details>
+</details>
+<details><summary><code>config/</code><span>执行配置 · 初始化写入五份模板，确认需求后更新相应文件</span></summary>
+<dl>
+<div><dt>data_analysis_config.json</dt><dd>质检的缺失标记及 Excel、统计明细开关。</dd></div>
+<div><dt>data_clean_split_config.json</dt><dd>保留渠道与标签、缺失填充值、切分方式及范围。</dd></div>
+<div><dt>feature_select_config.json</dt><dd>筛选阈值、Null Importance 开关及指定特征名单。</dd></div>
+<div><dt>model_train_config.json</dt><dd>算法、训练参数、寻优目标、搜索范围及选解条件。</dd></div>
+<div><dt>model_eval_config.json</dt><dd>评估模型、分箱数、转分参数、切点和报告选项。</dd></div>
+<div><dt>project.json</dt><dd>可选的项目说明，记录曾经明确指定的 0、1 标签含义。</dd></div>
+</dl>
+</details>
+<details open><summary><code>outputs/</code><span>原始产物 · 按环节和算法查找</span></summary>
+<details><summary><code>data_analysis/</code><span>01　数据质量分析</span></summary>
+<dl>
+<div><dt>report/data_quality_report.xls</dt><dd>开启质量报告时生成的样本、字段和违约统计工作簿。</dd></div>
+</dl>
+<details open><summary><code>outputs/</code><span>开启保存统计明细时生成</span></summary>
+<dl>
+<div><dt>qa_missing_sta.csv</dt><dd>各字段的缺失数量和缺失率。</dd></div>
+<div><dt>qa_num_sta.csv</dt><dd>数值特征的分布、分位数和离散程度。</dd></div>
+<div><dt>qa_cat_sta.csv</dt><dd>类别特征的主要取值、数量及占比。</dd></div>
+<div><dt>qa_con_sta.csv</dt><dd>各字段的不同取值数量与集中程度。</dd></div>
+<div><dt>qa_dup_sta.csv</dt><dd>样本 ID 的重复次数统计。</dd></div>
+<div><dt>qa_default_sta.csv</dt><dd>有相应统计时，列出整体、各渠道与各月的样本量和违约率。</dd></div>
+<div><dt>qa_cross_default_sta.csv</dt><dd>有交叉统计时，列出各渠道逐月的样本量和违约率。</dd></div>
+</dl>
+</details>
+</details>
+<details><summary><code>data_clean_split/</code><span>02　数据清洗与切分</span></summary>
+<dl>
+<div><dt>report/target_stats_report.csv</dt><dd>各数据集逐月的样本量、好坏样本数及坏率。</dd></div>
+</dl>
+<details open><summary><code>data/</code><span>清洗后的样本，供后续环节读取</span></summary>
+<dl>
+<div><dt>train.parquet</dt><dd>从主表切出的训练集，用于筛选特征和拟合模型。</dd></div>
+<div><dt>test.parquet</dt><dd>从主表切出的测试集，用于检验模型表现。</dd></div>
+<div><dt>oot_*.parquet</dt><dd>提供外部验证集后生成，沿用输入文件主名，例如 oot_main.parquet。</dd></div>
+<div><dt>psi.parquet</dt><dd>稳定性对照样本。优先复用 oot_main，否则按配置取独立区间或复用测试集，复用时不重复计数。</dd></div>
+</dl>
+</details>
+</details>
+<details><summary><code>baseline_model/</code><span>可选 · 切分时有可用的基线预测列或旧模型</span></summary>
+<dl>
+<div><dt>baseline_model_metrics.csv</dt><dd>旧模型在各数据集上的基线表现，供后续比较。</dd></div>
+<div><dt>train_channel_auc_ks.csv</dt><dd>训练集的整体及分渠道 AUC、KS 和样本量。</dd></div>
+<div><dt>test_channel_auc_ks.csv</dt><dd>测试集的整体及分渠道指标。</dd></div>
+<div><dt>oot_*_channel_auc_ks.csv</dt><dd>各外部验证集的整体及分渠道指标，有验证集时生成。</dd></div>
+</dl>
+</details>
+<details><summary><code>feature_select/outputs/</code><span>03　特征筛选</span></summary>
+<dl>
+<div><dt>use_fea.json</dt><dd>本轮筛选通过或人工指定的特征名单。训练时还要核对实际入模名单。</dd></div>
+<div><dt>single_var.csv</dt><dd>每个特征的 IV、PSI、缺失率等单变量统计。</dd></div>
+<div><dt>mono_var.csv</dt><dd>各特征分箱的样本分布与坏率，用于绘制单调性图。</dd></div>
+<div><dt>feature_select_cache.json</dt><dd>记录样本指纹，供重跑时判断能否复用单变量统计。</dd></div>
+<div><dt>null_importance_config.json</dt><dd>本轮实际采用的 Null Importance 配置记录。调整输入请用 data/ 下同名文件。</dd></div>
+</dl>
+<details open><summary><code>null_importance/</code><span>启用 Null Importance 后按筛选方式生成</span></summary>
+<dl>
+<div><dt>scores_df.csv</dt><dd>对比真实标签与随机打乱标签得到的特征重要性得分。</dd></div>
+<div><dt>ks_stepwise_history.csv</dt><dd>分层筛选时记录逐步选择过程、KS 变化及跳过原因。</dd></div>
+</dl>
+</details>
+</details>
+<details><summary><code>model_train/</code><span>04　模型训练 · 仅生成所选算法的产物</span></summary>
+<details open><summary><code>model/</code><span>模型对象</span></summary>
+<dl>
+<div><dt>model.pkl</dt><dd>LightGBM 模型对象，供后续评估程序读取。</dd></div>
+<div><dt>model.pmml</dt><dd>LightGBM 模型交换文件，供跨平台核验。</dd></div>
+<div><dt>autogluon_predictor/</dt><dd>AutoGluon 开启保存时的完整预测器目录，含 predictor.pkl 和子模型。当前行内沙箱暂不开放。</dd></div>
+</dl>
+</details>
+<details open><summary><code>outputs/</code><span>LightGBM 与 AutoGluon 的训练记录</span></summary>
+<dl>
+<div><dt>final_model_fea.json</dt><dd>最终入模特征及其顺序，用于核对预测输入。</dd></div>
+<div><dt>feature_imp.csv</dt><dd>LightGBM 全部入模特征的重要性，报告只展示其中一部分。</dd></div>
+<div><dt>model_params.json</dt><dd>本轮最终采用的 LightGBM 模型参数。</dd></div>
+<div><dt>model_train_spec_lightgbm.json</dt><dd>本次 LightGBM 特征和参数。需要复现时可作为 data/ 下的输入。</dd></div>
+<div><dt>optuna_trials.csv</dt><dd>实际寻优时生成的完整试验记录，含各轮参数与指标。需保留时请在重训前下载。</dd></div>
+<div><dt>autogluon_leaderboard.csv</dt><dd>AutoGluon 候选模型的效果排名，当前行内沙箱暂不开放。</dd></div>
+<div><dt>autogluon_log.txt</dt><dd>AutoGluon 训练过程日志，当前行内沙箱暂不开放。</dd></div>
+</dl>
+</details>
+<details><summary><code>LR/</code><span>仅训练 LR 评分卡时生成</span></summary>
+<dl>
+<div><dt>model/scorecard_model.pkl</dt><dd>序列化的评分卡模型。</dd></div>
+<div><dt>report/评分卡模型报告.xlsx</dt><dd>评分卡训练与验证工作簿，评估环节复用此文件。</dd></div>
+</dl>
+<details open><summary><code>outputs/</code><span>评分卡明细</span></summary>
+<dl>
+<div><dt>scorecard_points.csv</dt><dd>变量各分箱对应的评分明细。</dd></div>
+<div><dt>binning_review.csv</dt><dd>分箱复核指标，用于比较训练集和主验证集。</dd></div>
+<div><dt>binning_detail.csv</dt><dd>各数据集逐变量、逐分箱的详细统计。</dd></div>
+<div><dt>model_train_spec_lrscorecard.json</dt><dd>本次评分卡的特征和参数，可用作后续复现输入。</dd></div>
+</dl>
+</details>
+</details>
+</details>
+<details><summary><code>model_eval/</code><span>05　模型评估 · LR 评分卡复用训练工作簿</span></summary>
+<details open><summary><code>LightGBM/</code><span>主评估集优先使用 oot_main，否则使用 test</span></summary>
+<dl>
+<div><dt>report/model_evaluation_report.xlsx</dt><dd>开启评估 Excel 时生成，汇总模型表现、分箱、稳定性和特征明细。</dd></div>
+</dl>
+<details open><summary><code>outputs/</code><span>性能指标与转分结果</span></summary>
+<dl>
+<div><dt>dev_channel_auc_ks.csv</dt><dd>训练集的整体和分渠道 AUC、KS 及样本量。</dd></div>
+<div><dt>test_channel_auc_ks.csv</dt><dd>测试集的整体和分渠道指标。</dd></div>
+<div><dt>oot_*_channel_auc_ks.csv</dt><dd>各外部验证集的整体和分渠道指标，有验证集时生成。</dd></div>
+<div><dt>bin{分箱数}_lift_res.csv</dt><dd>主评估集的分箱提升度，例如 bin10_lift_res.csv。</dd></div>
+<div><dt>score_distribution.png</dt><dd>主评估集按当前转分参数计算的样本分布与坏率图。</dd></div>
+<div><dt>score_preview.json</dt><dd>试算可用时保存的分组统计，已嵌入评估 HTML，无需另行下载。</dd></div>
+</dl>
+</details>
+<details><summary><code>retrain_data/</code><span>复现与接口核验 · 含样本数据，按项目权限保管</span></summary>
+<dl>
+<div><dt>df_dev_retrain.csv</dt><dd>训练样本、原模型预测概率与分数。</dd></div>
+<div><dt>df_oot_retrain.csv</dt><dd>主评估集样本及预测结果，未提供 oot_main 时来自测试集。</dd></div>
+<div><dt>df_psi_retrain.csv</dt><dd>稳定性对照样本及预测结果。</dd></div>
+</dl>
+<details open><summary>开启评估 Excel 后，按核验步骤的执行结果生成</summary>
+<dl>
+<div><dt>use_fea_list.csv</dt><dd>核验所需的模型特征及输入顺序。</dd></div>
+<div><dt>test_pred_100.csv</dt><dd>最多 100 条预测样例，用于核对模型输出。</dd></div>
+<div><dt>test_pred_5.json</dt><dd>接口测试用的请求样例。</dd></div>
+<div><dt>haina_mapping_res.csv</dt><dd>数仓字段与风控变量的映射结果，需复核未匹配项。</dd></div>
+<div><dt>test_pred_100_FK.csv</dt><dd>改用风控变量名并去除预测概率的接口测试样本。</dd></div>
+<div><dt>API参数配置模板.xlsx</dt><dd>接口请求与响应字段的配置模板。</dd></div>
+<div><dt>retrain_code.py</dt><dd>自动生成的复现验证脚本。</dd></div>
+<div><dt>retrain_validationRes.xlsx</dt><dd>原模型和复现模型的预测结果一致性对比。</dd></div>
+</dl>
+</details>
+</details>
+<details><summary><code>stress_test/</code><span>按数据条件开展的模型压力测试</span></summary>
+<dl>
+<div><dt>stress_test_summary.xlsx</dt><dd>各情景的压测表现、分箱明细及跳过原因。</dd></div>
+<div><dt>01_top2_features/</dt><dd>将两个重要特征置为缺失，观察模型表现变化。</dd></div>
+<div><dt>02_age/</dt><dd>按年龄分组，例如 02_age/年龄30岁以下/。</dd></div>
+<div><dt>03_education/</dt><dd>按学历分组。</dd></div>
+<div><dt>04_card_limit/</dt><dd>按信用卡额度分组。</dd></div>
+</dl>
+<details open><summary>各已完成的压测情景目录下的图片</summary>
+<dl>
+<div><dt>score_distribution.png</dt><dd>基准与压测情景的转分分布对比。</dd></div>
+<div><dt>ks_change.png</dt><dd>压测前后的 KS 变化。</dd></div>
+<div><dt>lift_change.png</dt><dd>压测前后高风险 10% 人群的 Lift 变化。</dd></div>
+</dl>
+</details>
+</details>
+</details>
+<details><summary><code>Autogluon/{模型名}/</code><span>当前行内沙箱暂不开放</span></summary>
+<dl>
+<div><dt>outputs/</dt><dd>按所选模型分别保存分渠道指标、Lift 和转分结果，文件名与 LightGBM 同类。</dd></div>
+<div><dt>report/model_evaluation_report.xlsx</dt><dd>启用评估 Excel 后生成的所选模型评估工作簿。</dd></div>
+</dl>
+</details>
+</details>
+<details><summary><code>custom/{运行编号}/</code><span>可选 · 自定义脚本执行后按运行编号保存</span></summary>
+<dl>
+<div><dt>{约定的输出文件}</dt><dd>文件名和用途以确认过的脚本说明为准，按运行编号查找对应日志。</dd></div>
+</dl>
+</details>
+</details>
+<details><summary><code>results/</code><span>各环节报告与结构化结果</span></summary>
+<dl>
+<div><dt>data_analysis.json</dt><dd>数据质量和违约统计。另有 data_analysis.md 和 data_analysis.html。</dd></div>
+<div><dt>data_clean_split.json</dt><dd>清洗切分后的样本分布。另有 data_clean_split.md 和 data_clean_split.html。</dd></div>
+<div><dt>feature_select.json</dt><dd>筛选过程、候选名单和统计。另有 feature_select.md 和 feature_select.html。</dd></div>
+<div><dt>model_train.json</dt><dd>训练设置、推荐模型与效果。另有 model_train.md 和 model_train.html。</dd></div>
+<div><dt>model_eval.json</dt><dd>模型评估指标及分箱结果。另有 model_eval.md 和 model_eval.html。</dd></div>
+</dl>
+<details><summary><code>.delivery/{任务编号}/{环节}/</code><span>实际交付时生成，供同一任务补发</span></summary>
+<dl>
+<div><dt>{环节}.html</dt><dd>含本轮 AI 分析的完整报告，工作区产物卡对应此文件。</dd></div>
+<div><dt>analysis.json</dt><dd>AI 分析原文、参数解释及交付校验信息。</dd></div>
+<div><dt>overview.svg</dt><dd>仅数据质检生成概览图时保存，包含渠道与月份分布。</dd></div>
+</dl>
+</details>
+</details>
+<details><summary><code>logs/</code><span>运行记录 · 排查失败或接续任务时查看</span></summary>
+<dl>
+<div><dt>task.json</dt><dd>当前或最近一次任务的状态、进度及错误信息。</dd></div>
+<div><dt>previous_task.json</dt><dd>启动新任务时保留的上一份任务记录。</dd></div>
+<div><dt>stages/{环节}.json</dt><dd>各环节的执行状态、时间、输入及产物校验记录，如 stages/model_train.json。</dd></div>
+<div><dt>runner.log</dt><dd>后台执行器的启动和运行日志。</dd></div>
+<div><dt>{环节}.log</dt><dd>对应脚本的输出及报错，例如 model_train.log。</dd></div>
+<div><dt>{环节}_startup.txt</dt><dd>环节启动标记。是否仍在运行需查任务状态。</dd></div>
+<div><dt>stop.json</dt><dd>停止任务时写入的请求标记。</dd></div>
+<div><dt>.launch.lock、.task.lock</dt><dd>防止项目启动或执行冲突的内部锁，由程序管理。</dd></div>
+<div><dt>worker_ready.json、worker_go.json</dt><dd>仅 Windows 执行器启动时使用的就绪与放行标记。</dd></div>
+<div><dt>matplotlib/</dt><dd>绘图组件的本地缓存，按需生成。</dd></div>
+</dl>
+<details><summary><code>custom/</code><span>按运行编号追踪自定义脚本</span></summary>
+<dl>
+<div><dt>{运行编号}.json</dt><dd>本次执行的脚本、输入输出范围、状态及核验结果。</dd></div>
+<div><dt>{运行编号}.log</dt><dd>自定义脚本的执行输出与错误信息。</dd></div>
+<div><dt>backups/{运行编号}/{原路径}</dt><dd>脚本获准替换项目文件时保留的原文件备份。</dd></div>
+</dl>
+</details>
+</details>
+<details><summary><code>custom/</code><span>项目自定义功能 · 确认脚本后按需创建</span></summary>
+<dl>
+<div><dt>workflow.json</dt><dd>明确要求将脚本挂接到工作流时保存的执行顺序和规则。</dd></div>
+</dl>
+<details open><summary><code>{功能名}/{版本}/</code><span>每个版本独立留存</span></summary>
+<dl>
+<div><dt>run.py</dt><dd>经你确认后执行的 Python 源码。</dd></div>
+<div><dt>spec.json</dt><dd>脚本说明、输入输出约定及版本校验信息。</dd></div>
+</dl>
+</details>
+</details>
+</div>
+<p class="note"><strong>报告格式</strong>环节脚本将结构化结果写入 JSON，报告程序据此生成 Markdown 文字版和 HTML 图文版。交付给你的完整 HTML 还包含 AI 分析。报告用时按“时:分:秒”显示，例如 <code>01:05:12</code> 表示 1 小时 5 分 12 秒。</p>
+<p>沙箱重跑会更新同一环节的产物。若需比较两次结果，请提前下载要保留的文件。工作区的 <code>历史/</code> 仅归档报告。</p>
+</section>
+<section id="help">
+<h2>常见问题</h2>
+<details><summary>能连续执行多个环节吗？</summary><p>可以。确认一次完整需求后，按顺序执行，每完成一个环节就交付报告。确认清单之外的下一步由你主动发起。</p>
+<div class="prompt"><span>在已完成清洗切分的项目中，按默认参数依次筛选特征、训练 LightGBM 并评估。</span></div></details>
+<details><summary>会话中断或没有收到报告怎么办？</summary>
+<p>先核实项目状态。仍在运行时可继续查看，报告已生成时可单独补发。已中断的训练不支持断点续训。</p>
+<div class="prompt"><span>继续“消费贷测试”项目，核对本次任务状态，补发还没收到的报告，不要重跑。</span></div></details>
+<details><summary>五个环节以外的分析怎么做？</summary><p>描述目的、输入和期望结果。标准功能无法满足时，可申请项目自定义脚本。核对完整代码和读写范围，确认后在当前项目的远程沙箱内运行，脚本和结果均保留在项目中。隔离能力不可用时只提供预览。</p></details>
+<details><summary>报告里的模型可以直接上线吗？</summary><p>报告记录本次建模结果。上线前仍需按行内流程独立验证模型表现、数据口径和部署一致性。</p></details>
+</section>
+<footer><span>风控建模操作手册 · 离线可读</span><a href="#home">返回顶部 ↑</a></footer>
 </main>
 </div>
-<div id="status" role="status" aria-live="polite"></div>
+<div id="status" role="status"></div>
 <script>
-const input=document.getElementById('search'),clear=document.getElementById('reset'),count=document.getElementById('count');
-const groups=[...document.querySelectorAll('main>section')],sections=[document.getElementById('home'),...groups];
-const nav=[...document.querySelectorAll('nav a')],panels=[...document.querySelectorAll('details')];
-const normalize=s=>s.toLowerCase().replace(/\s+/g,'');
-let expanded,scrollBefore;
-function search(){
- const q=normalize(input.value);
- if(!q&&!expanded)return;
- if(q&&!expanded){
-   expanded=panels.filter(d=>d.open);
-   scrollBefore=window.scrollY;
- }
- const match=node=>normalize(node.textContent).includes(q);
- clear.hidden=!q;
- let hits=0;
- for(const section of sections){
-   section.hidden=!!q&&!match(section);
-   if(!section.hidden)hits++;
-   const heading=section.querySelector('h2');
-   for(const panel of section.querySelectorAll('details')){
-     const inTitle=(heading&&match(heading))||match(panel.querySelector('summary'));
-     panel.hidden=!!q&&!inTitle&&!match(panel);
-     for(const row of panel.querySelectorAll('tbody tr'))row.hidden=!!q&&!inTitle&&!match(row);
-     panel.open=q?!panel.hidden:expanded.includes(panel);
-   }
- }
- count.textContent=q?(hits?'找到 '+hits+' 个相关章节，已展开匹配内容。':'未找到匹配项，请尝试中文名称或参数名。'):'';
- if(!q)expanded=null;
- window.scrollTo(0,q?0:scrollBefore||0);
- highlight();
+document.documentElement.classList.add("js");
+const byId=id=>document.getElementById(id);
+const menu=byId('menu'), input=byId('search'), matches=byId('matches');
+menu.hidden=false;byId('find').hidden=false;
+function toggleMenu(open){menu.setAttribute('aria-expanded',String(open));if(open)menu.closest('aside').scrollTop=0}
+menu.onclick=()=>toggleMenu(menu.getAttribute('aria-expanded')!=='true');
+const sections=Array.from(document.querySelectorAll('main section')),nav=Array.from(document.querySelectorAll('nav a'));
+const folders=Array.from(document.querySelectorAll('.tree details'));
+for(const [id,open] of [['expand-folders',true],['close-folders',false]]){
+ const button=byId(id);button.hidden=false;
+ button.onclick=()=>{for(const folder of folders)folder.open=open};
 }
-function reset(){if(expanded){input.value='';search()}}
-input.addEventListener('input',search);
-clear.onclick=()=>{reset();input.focus({preventScroll:true})};
-document.addEventListener('keydown',e=>{if(e.key==='Escape')reset()});
-document.querySelectorAll('a[href^="#"]').forEach(a=>a.addEventListener('click',reset));
+const index=[];
+for(const section of sections){
+ const title=section.querySelector('h2').textContent.replace(/^\d+/,'');
+ index.push([section,title,Array.from(section.children).filter(el=>!el.matches('details,.tree')).map(el=>el.textContent).join(' ')]);
+ for(const [i,panel] of Array.from(section.querySelectorAll('details')).entries()){
+  panel.id=section.id+'-group-'+i;
+  if(panel.closest('.tree')){
+   const heading=panel.querySelector('summary').textContent;
+   const path=panel.querySelector(':scope > summary code')?.textContent||'';
+   panel.dataset.path=(panel.parentElement.dataset.path||'')+path;
+   index.push([panel,heading,heading]);
+   for(const [j,item] of Array.from(panel.querySelectorAll(':scope > dl > div')).entries()){
+    item.id=panel.id+'-file-'+j;
+    index.push([item,panel.dataset.path+item.querySelector('dt').textContent,panel.dataset.path+item.textContent]);
+   }
+   continue;
+  }
+  const heading=panel.querySelector('summary').firstChild.textContent;
+  index.push([panel,title+' · '+heading,panel.classList.contains('params')?heading:panel.textContent]);
+  for(const row of panel.querySelectorAll('tbody tr')){
+   row.id='param-'+section.id+'-'+row.querySelector('code').textContent;
+   index.push([row,title+' · '+row.querySelector('th').firstChild.textContent,row.querySelector('th').textContent+' '+row.cells[2].textContent]);
+  }
+ }
+ const topLink=document.createElement('a');topLink.href='#home';topLink.textContent='返回顶部 ↑';
+ section.querySelector('h2').append(topLink);
+}
 function highlight(){
- let active='home';
- for(const node of sections)if(!node.hidden&&node.getBoundingClientRect().top<=106)active=node.id==='start'?'home':node.id;
- for(const a of nav)if(a.hash==='#'+active)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current');
+ const active=sections.filter(section=>section.getBoundingClientRect().top<=90).pop();
+ for(const a of nav){
+  if(active&&a.hash==='#'+active.id)a.setAttribute('aria-current','location');
+  else a.removeAttribute('aria-current');
+ }
 }
 window.addEventListener('scroll',highlight,{passive:true});
-const statusNode=document.getElementById('status');
+const normalize=s=>s.toLowerCase().replace(/\s+/g,'');
+function search(){
+ const q=normalize(input.value);
+ matches.hidden=!q;matches.replaceChildren();
+ if(!q)return;
+ const hits=index.filter(([el,label,content])=>normalize(content).includes(q)||normalize(el.id)===q);
+ const priority=el=>{
+  if(el.tagName==='TR'&&normalize(el.querySelector('code').textContent)===q)return 3;
+  if(el.matches('.tree dl div')){
+   const filename=normalize(el.querySelector('dt').textContent);
+   if(filename===q)return 3;
+   if(filename.includes(q)||q.includes('.'))return 1;
+  }
+  return 0;
+ };
+ hits.sort(([a],[b])=>priority(b)-priority(a));
+ const header=document.createElement('div'),reset=document.createElement('button');
+ header.className='hits';header.append(hits.length?hits.length+' 项匹配':'未找到匹配内容');
+ reset.textContent='清除';reset.onclick=()=>{input.value='';search();input.focus()};
+ header.append(reset);matches.append(header);
+ for(const [el,label] of hits){
+  const link=document.createElement('a');link.href='#'+el.id;link.textContent=label;
+  if(el.tagName==='TR'){
+   const meta=document.createElement('small');meta.textContent=el.querySelector('code').textContent;link.append(meta);
+  }
+  matches.append(link);
+ }
+}
+input.oninput=search;
+input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){const first=matches.querySelector('a');if(first)first.click()}};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){input.value='';search();toggleMenu(false)}});
+function jump(hash){
+ const target=byId(hash.slice(1));if(!target)return;
+ toggleMenu(false);input.value='';search();
+ for(let panel=target.closest('details');panel;panel=panel.parentElement.closest('details'))panel.open=true;
+ document.querySelectorAll('.focus-row').forEach(r=>r.classList.remove('focus-row'));
+ if(target.matches('tr,.tree dl div'))target.classList.add('focus-row');
+ target.scrollIntoView({block:'start'});highlight();
+}
+document.addEventListener('click',e=>{
+ const link=e.target.closest('a[href^="#"]');
+ if(!link||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+ const hash=link.hash;if(!byId(hash.slice(1)))return;
+ e.preventDefault();
+ if(location.hash!==hash){try{history.pushState(null,'',hash)}catch{location.hash=hash}}
+ jump(hash);
+});
+window.addEventListener('hashchange',()=>jump(location.hash||'#home'));
+if(location.hash)jump(location.hash);
 let timer;
 for(const item of document.querySelectorAll('.prompt')){
  const source=item.querySelector('span'),button=document.createElement('button');
  button.type='button';button.textContent='复制示例';
  button.onclick=async()=>{
-   let copied=false;
-   try{await navigator.clipboard.writeText(source.textContent);copied=true}
-   catch{
-     const selection=getSelection(),range=document.createRange();
-     range.selectNodeContents(source);selection.removeAllRanges();selection.addRange(range);
-     try{copied=document.execCommand('copy')}catch{}
-     if(copied)selection.removeAllRanges();
-   }
-   statusNode.textContent=copied?'已复制，粘贴到 AIWork 对话即可':'示例已选中，请手动复制';
-   clearTimeout(timer);timer=setTimeout(()=>statusNode.textContent='',2600);
+  let copied=false;
+  try{await navigator.clipboard.writeText(source.textContent);copied=true}
+  catch{
+   const selection=getSelection(),range=document.createRange();
+   range.selectNodeContents(source);selection.removeAllRanges();selection.addRange(range);
+   try{copied=document.execCommand('copy')}catch{}
+   if(copied)selection.removeAllRanges();
+  }
+  byId('status').textContent=copied?'已复制，粘贴到 AIWork 对话即可':'示例已选中，请手动复制';
+  clearTimeout(timer);timer=setTimeout(()=>byId('status').textContent='',2600);
  };
  item.append(button);
 }

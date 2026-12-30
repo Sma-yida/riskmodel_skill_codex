@@ -3,7 +3,7 @@
 <!-- 参数表开始 -->
 ## 可修改参数
 
-只提交下表中本次指定的参数。每次新需求从 assets/config_templates 中本环节的默认模板生成，联动以预检为准。
+新需求以本环节默认模板为准，只提交本次指定的参数。用户明确要求沿用时，按[沿用规则](first-use.md#需求确认)核实上次成功配置。
 
 `run_stage.py` 的 `--config-changes` 格式为 `{"model_eval": {"eval_model_type": 值}}`。
 
@@ -42,7 +42,6 @@ LightGBM 默认 `gen_eval_report=true`：后台生成评估 Excel 后，会自�
 | 用户说法 | 本次 --config-changes 请求 |
 |---|---|
 | “评估刚训练好的模型” | `{"model_eval":{}}`，模板中 eval_model_type 和 eval_model_name 均为 null，核对预检说明中的训练模型 |
-| “评估 AutoGluon 排名里的某个模型” | `{"model_eval":{"eval_model_type":"AutoGluon","eval_model_name":"本次排名中的准确名称"}}`，补充实际名称后检查 |
 | “不生成后台评估 Excel” | `{"model_eval":{"gen_eval_report":false}}`，仅适用于实际读取此开关的分支 |
 
 LightGBM/AutoGluon 的 pdo、theta、p0、cut_points 控制后台相应评分转换；空 cut_points 表示按后台规则划分。不要把这些参数当成评分卡训练的 score_scale。
@@ -81,8 +80,8 @@ KS/AUC 描述区分能力，PSI 描述相对分布变化，Lift 随头部/尾部
 
 可选推荐问
 
-1. LightGBM/AutoGluon 可用“重新评估当前模型，将 Lift 分箱数设为 20。”
-2. LightGBM 可用“重新训练 LightGBM，关闭寻优，树数设为 50。”；AutoGluon：“重新训练 AutoGluon，时间预算设为 600 秒，并保存模型。”；评分卡：“重新训练评分卡，改用等频分箱。”
+1. LightGBM 可用“重新评估当前模型，将 Lift 分箱数设为 20。”
+2. LightGBM 可用“重新训练 LightGBM，关闭寻优，树数设为 50。”；评分卡：“重新训练评分卡，改用等频分箱。”
 3. “重新进行特征筛选，将 IV 阈值设为 0.05、PSI 阈值设为 0.1。”
 
 结束直接总结，不再制造执行确认；重做选项仍需预检和标准清单确认。评分卡不提供无效的评估调参项；本次指定了人工名单或存在复现文件时按对应指南解决参数覆盖。具体问题未解决时优先给纠正选项，不以评估完成宣称用户条件满足。

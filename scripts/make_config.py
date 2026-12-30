@@ -499,9 +499,18 @@ def cross_check(stage, old, new, changes, template, workdir, defer_data_range=Fa
             search = set(s["model_selection_params"]).intersection(changes.get("lightgbm_params", {}))
             if search:
                 notes.append("以下基础参数受寻优范围覆盖，以实际寻优结果为准：" + "、".join(sorted(search)))
+            # Mirror resolve_optimization_targets without importing the training stack here.
+            directions = {"ks": "最大化 KS", "lift_tail10": "最大化高风险 10% Lift",
+                          "lift_head10": "最小化低风险 10% Lift"}
+            defaults = ["ks"] if s["optimization_mode"] == "single" else list(directions)
+            effective = s["optimization_targets"] or [{"dataset": "test", "metric": m} for m in defaults]
+            notes.append("实际寻优目标为 " + "、".join(
+                "%s/%s（%s）" % (t["dataset"], t["metric"], directions[t["metric"]]) for t in effective))
         targets = s["optimization_targets"]
         if targets:
             n = len(targets)
+            if n != len({(t["dataset"], t["metric"]) for t in targets}):
+                err("optimization_targets", "寻优目标不能重复")
             if s["optimization_mode"] == "single" and n != 1:
                 err("optimization_targets", "single 模式只能有 1 个寻优目标，当前 %d 个" % n)
             if s["optimization_mode"] == "multi" and not 2 <= n <= 3:
@@ -579,7 +588,7 @@ def confirmation_rows(stage, template, target, changes):
     if stage == "model_train" and s["model_select"] == "LightGBM":
         keys.add("run_hpo")
         if s["RUN_HPO"]:
-            keys.add("n_trials")
+            keys.update(("n_trials", "optimization_mode", "optimization_targets", "ks_gap_threshold"))
     rows = []
     for name, spec in iter_params(stage):
         group, _, sub = name.partition(".")

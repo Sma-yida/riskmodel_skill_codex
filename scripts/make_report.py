@@ -11,19 +11,19 @@ from pathlib import Path
 import sys
 import tempfile
 
-from common import STAGE_IDS, STAGE_NAMES, emit, resolve_workdir, save_json
-from execution_state import (TaskError, file_stamp, mutation_lock, read_record, receipt_path,
+from common import STAGE_IDS, STAGE_NAMES, emit, resolve_workdir, save_json, load_json, template_path
+from execution_state import (TRIALS_CSV, TaskError, file_stamp, mutation_lock, read_record, receipt_path,
                              result_path, stage_statuses, validate_result, within, work_root)
 from make_config import Bad, SPEC, check_value, iter_params
-from report_chat import chat_markdown
-from report_charts import chart, display_number, feature_figures, importance_panel, numeric, plot, quality_svg
+from report_chat import chat_markdown, elapsed_hms, objective_label, overview
+from report_charts import chart, display_number, feature_figures, importance_panel, numeric, plot, quality_svg, trial_series
 
 # Only order fields. Omit absent model branches and retain new backend fields.
 SECTIONS = {
     "data_analysis": ("样本整体概述", "特征分析", "违约率分析", "基线模型兼容性检查"),
     "data_clean_split": ("数据清洗概览", "数据切分方式", "数据集分布", "基线模型评估"),
     "feature_select": ("特征筛选概览", "筛选统计与复核", "特征详情"),
-    "model_train": ("训练状态", "算法信息", "入模特征信息", "特征流转",
+    "model_train": ("训练状态", "算法信息", "模型训练设置", "特征流转",
                     "模型性能指标", "对比模型列表", "leaderboard", "等频十分箱结果分析", "特征重要性分析",
                     "基线模型指标", "用户指引", "超参数寻优信息"),
     "model_eval": ("评估数据集", "模型信息", "模型效果评估", "模型稳定性评估", "分渠道模型效果",
@@ -242,7 +242,7 @@ def selection_panel(data):
             content + feature_figures(rows, bins) + '</div>')
 
 
-def trial_parameters(settings, trial):
+def trial_parameters(settings, trial, defaults=None):
     """Mirror the optimiser's fixed settings + trial overlay, using the same public keys as preflight."""
     base = settings.get("model_param")
     rules = SPEC["model_train"]
@@ -256,28 +256,123 @@ def trial_parameters(settings, trial):
         return None
     if params["max_depth"] > 0 and (params["num_leaves"] - 1).bit_length() > params["max_depth"]:
         return None
-    return params
+    if defaults is None:
+        defaults = load_json(template_path("model_train"))["settings"]["model_param"]
+    # A changed non-public parameter cannot be reconstructed by the public training entry.
+    if {k: v for k, v in effective.items() if k not in params} != {k: v for k, v in defaults.items() if k not in params}:
+        return None
+    return {k: v for k, v in params.items() if k == "n_estimators" or v != defaults.get(k)}
 
 
-def tuning_view(rows, settings, recommended):
-    """The chart and drill-down share row indices, never inferred trial numbers."""
-    if not rows:
-        return '<p class="note">本次未记录可绘制的完整试验。最终指标见上方模型性能。</p>'
-    figure = chart(("超参数寻优信息", "寻优KS"), rows)
-    if not figure:
-        return '<p class="note">缺少可用的寻优曲线，请核对本次寻优记录。</p>'
-    points = []
-    for row in rows:
-        params = trial_parameters(settings, row.get("参数"))
-        # A partial historical record is still useful for viewing, never for replay.
-        if params:
-            row = {**row, "可重训参数": params}
-        points.append(row)
+def failed_checks(row, dataset, limit):
+    """解释后台给出的未达标标记，只对比记录中可核实的数值。"""
+    values = (row.get("指标") or {}).get(dataset) or {}
+    gap = values.get("KS差值", row["选解KS差值"])
+    mono, psi = values.get("单调性违背幅度"), values.get("PSI")
+    issues = []
+    if row["选解KS差值"] <= 0:
+        issues.append(f'训练集 KS（{row["训练集KS"]:.6g}）未高于选解集 KS（{row["选解KS"]:.6g}）')
+    if limit is not None and gap is not None and gap > limit:
+        issues.append(f"KS 差值 {gap:.6g} 超过上限 {limit:g}")
+    if mono is not None and mono > 0:
+        issues.append(f"分箱坏率回升，单调性违背幅度为 {mono:.6g}")
+    if psi is not None and psi > 0.2:
+        issues.append(f"PSI 为 {psi:.6g}，超过 0.2")
+    return "，".join(issues) or "原因未记录"
+
+
+def selection_name(dataset):
+    return {"test": "测试集（test）", "oot_main": "跨期验证集（oot_main）"}.get(dataset, dataset)
+
+
+def group_training_settings(data):
+    """只整理展示副本。前置输入和目标，轮次结果留在报告末尾。"""
+    features = data.pop("入模特征信息", None)
+    setup = dict(features) if isinstance(features, dict) else {}
+    tuning = data.get("超参数寻优信息")
+    if isinstance(tuning, dict):
+        results = dict(tuning)
+        if "优化模式" in results:
+            mode = results.pop("优化模式")
+            setup["寻优方式"] = {"single": "单目标", "multi": "多目标"}.get(mode, mode)
+        if "寻优次数" in results:
+            n = results.pop("寻优次数")
+            setup["计划寻优次数"] = f"{n:,} 轮" if type(n) is int else n
+        targets = results.pop("优化目标", None)
+        if targets:
+            setup["寻优目标"] = [objective_label(t, show_code=True) for t in targets]
+        if results.get("最终选解数据集"):
+            setup["最终选解数据集"] = selection_name(results.pop("最终选解数据集"))
+        data["超参数寻优信息"] = results
+    if setup:
+        data["模型训练设置"] = setup
+
+
+def tuning_view(rows, settings, recommended, tuning=None, csv_hint="", has_spec=False):
+    """只将两组入选记录交给浏览器。统计沿用本次训练结果，不根据图上点数反推。"""
+    tuning = tuning or {}
+    points, stats = trial_series(rows, tuning, recommended)
+    dataset = stats["dataset"]
+    name = selection_name(dataset)
+    limit = numeric(settings.get("ks_gap_threshold"))
+    gap_rule = f"差值不超过 {limit:g}" if limit is not None else "差值上限未记录"
+    completed, feasible = tuning.get("完成试验数"), tuning.get("可行解数")
+    counts = (f"完成 <b>{completed:,}</b> 轮" if type(completed) is int else "完成数未记录")
+    counts += (f"　<b>{feasible:,}</b> 轮达标" if type(feasible) is int else "　达标总数未记录")
+    criteria = f"""<div class="trial-stats"><span>{counts}</span>
+<details class="criteria"><summary aria-label="查看达标标准" title="查看达标标准">i</summary>
+<div><strong>达标标准 · {cell(name)}</strong>
+<ol><li>训练集 KS 高于选解集 KS，{gap_rule}。</li><li>从高风险到低风险分箱，坏率不回升。</li><li>PSI 不超过 0.2。</li></ol>
+以本次训练的选解标记为准。达标不等于通过上线审批。</div></details></div>"""
+    omitted = stats["passed"] + stats["failed"] - len(points)
+    details = (f'可比较的试验中，{stats["passed"]:,} 个达标，{stats["failed"]:,} 个未达标。'
+               f'按{cell(name)} KS 从高到低分别取前 30 个，不足 30 个全部展示。'
+               '同分时先选训练集与选解集 KS 更接近的试验，再按试验编号从小到大排列。')
+    excluded = [f'{stats[key]:,} {label}' for key, label in (
+        ("invalid", "轮缺少有效记录或必要 KS 不大于零"),
+        ("duplicate", "轮参数、指标和状态完全相同，已合并"),
+        ("unknown", "轮达标状态未知，未参与排名")) if stats[key]]
+    if omitted:
+        excluded.append(f'{omitted:,} 轮超出展示名额')
+    if excluded:
+        details += "<p>" + "。".join(excluded) + "。选模与统计仍使用全量记录。</p>"
+    if stats["notes"]:
+        details += "<ul>" + "".join("<li>" + cell(n) + "</li>" for n in stats["notes"]) + "</ul>"
+    if recommended is not None and not any(r["试验编号"] == recommended for r in points):
+        details += f'<p>选中试验 {recommended} 缺少可比较的有效记录，最终表现见上方模型性能指标。</p>'
+    info = ('<details class="trial-info"><summary>查看筛选说明</summary>' + details
+            + (csv_hint if excluded else "") + '</details>')
+    if not points:
+        return criteria + '<p class="note">本次没有可比较的试验，最终指标见上方模型性能。</p>' + info
+
+    defaults = load_json(template_path("model_train"))["settings"]["model_param"]
+    for row in points:
+        params = trial_parameters(settings, row.get("参数"), defaults)
+        if params is not None:
+            row["可重训参数"] = params
+        if not row["满足选解条件"]:
+            row["未达标原因"] = failed_checks(row, dataset, limit)
     payload = json.dumps(points, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
     selected = "" if recommended is None else str(recommended)
-    return f"""<div class="tuning" data-recommended="{cell(selected)}">
-<div class="trial-head interactive">悬停查看 KS，点击节点对照各数据集表现、查看参数或复制重训提示词。</div>
-{figure}<div role="tooltip" hidden></div>
+    warning = ""
+    if not stats["passed"]:
+        warning = ("本轮无达标试验，以下仅供复核。" if feasible == 0 or
+                   (feasible is None and not stats["unknown"] and not stats["invalid"]) else
+                   "没有可展示的达标记录，以下仅供复核。")
+    if has_spec:
+        warning += "项目中有模型复现文件，重训前请核实指定特征和参数是否被覆盖。"
+    return f"""<div class="tuning" data-recommended="{cell(selected)}" data-dataset="{cell(name)}">
+<div class="trial-head">{criteria}<div class="trial-tabs tabs interactive" role="group" aria-label="切换试验分组">
+<button type="button" data-status="pass" data-total="{stats['passed']}">达标模型</button>
+<button type="button" data-status="fail" data-total="{stats['failed']}">未达标复核</button></div></div>
+{('<p class="trial-warning">' + warning + '</p>') if warning else ''}
+<figure class="scatter interactive"><figcaption><span></span><small></small></figcaption>
+<div class="axes" role="group" aria-label="选解集 KS 与训练集 KS 差值散点图"></div>
+<div class="axis-x">KS 差值（训练集 − 选解集）</div>
+<div class="chart-foot"><span></span><span class="point-count" aria-live="polite"></span></div>
+<p class="reading"></p></figure>
+<noscript>请用支持 JavaScript 的浏览器打开此文件，查看试验散点和明细。</noscript>
+{info}<div role="tooltip" hidden></div>
 <div class="trial-detail" hidden aria-live="polite"></div>
 <script type="application/json" id="trial-data">{payload}</script></div>"""
 
@@ -351,6 +446,11 @@ def html_body(value, depth=2, path=()):
             else:
                 # Keep the formal parameters visible in print and when scripting is disabled.
                 fact_class = "fact original-setting" if path == ("分数转换结果",) and k in ("转换参数", "分数切点") else "fact"
+                if path == ("模型训练设置",) and k in ("寻优目标", "最终选解数据集"):
+                    lines = v if isinstance(v, list) else [v]
+                    parts.append('<div class="fact goal"><span>' + cell(k) + '</span>' +
+                                 ''.join('<b>' + cell(line) + '</b>' for line in lines) + '</div>')
+                    continue
                 parts.append(f'<div class="{fact_class}"><span>' + cell(k) + '</span><b>' +
                              ("、".join(map(cell, v)) if isinstance(v, list) and v else cell(format_metric(k, v))) + '</b></div>')
         return "".join(parts)
@@ -466,11 +566,20 @@ h1{font-size:clamp(23px,4vw,31px);margin:5px 0 2px;letter-spacing:.025em}
 h2{font-size:20px;margin:0 0 16px;line-height:1.25;padding-left:12px;border-left:4px solid #168477}
 h3{font-size:16px;color:#115c73;margin:21px 0 9px}h4,h5,h6{font-size:15px;margin:16px 0 6px}p{margin:6px 0}
 main>section,main>details{margin:16px 0;background:white;border:1px solid #dfe7f0;padding:24px 28px;border-radius:14px}
+.overview{border-color:#cbdee9;background:linear-gradient(108deg,#fff,#f8fcff)}
+.overview h2{font-size:17px;margin-bottom:10px}.overview p{color:#30485f;line-height:1.9;margin:0}
+.overview strong{color:#113d62}.overview .judgment{border-top:1px solid #e0eaef;padding-top:10px;margin-top:11px;font-size:14px}
+.judgment b{display:inline-block;font-size:13px;color:#08685e;margin-right:12px}
 h1,h2,h3,p,li,td,summary,span,b{overflow-wrap:anywhere;white-space:pre-wrap}
 .note{font-size:13px;color:#516579;margin:10px 0}
 main>.note{margin:10px 4px}
 .fact{display:inline-flex;flex-direction:column;gap:2px;vertical-align:top;min-width:16%;max-width:100%;padding:7px 26px 8px 0}
 .fact span{color:#576c82;font-size:13px}.fact b{font-weight:600;font-size:16px}
+.train-setup{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 18px}
+.train-setup>.fact{padding:0;min-width:0}.train-setup>details,.train-setup>section{grid-column:1/-1}
+.train-setup>.goal{grid-column:span 2;border-top:1px solid #e1ebf1;padding-top:10px}
+.train-setup>.goal b{color:#145271;font-size:15px}
+@media(max-width:800px){.train-setup{grid-template-columns:repeat(2,minmax(0,1fr))}}
 details{margin:12px 0}summary{color:#145271;cursor:pointer;font-weight:600;font-size:14px}
 .trace{padding:11px 24px;background:#f9fbfe}.trace>summary{font-weight:500;color:#48637b;font-size:13px}
 .table,.plot{overflow-x:auto;margin:10px 0}.table{border:1px solid #e0e8f1;border-radius:9px}
@@ -578,27 +687,72 @@ td[data-tone=bad]{--ink:233,100,51;color:#872e1a}
 @media(max-width:640px){.rate-scale{font-size:12px;gap:5px}.rate-scale i{width:15%}
 .monthly .table td,.monthly .table th{font-size:12px;padding:8px 5px}.monthly th{white-space:normal}}
 .tuning{position:relative;min-width:0}
-.tuning .s0:before{height:3px;background:#2368c9;vertical-align:middle}
-.tuning .trial-head{font-size:14px;color:#485f79;margin-top:18px;align-items:center;gap:7px;justify-content:space-between;flex-wrap:wrap}
-.js .tuning .trial-head.interactive{display:flex!important}
-.tuning .plot .recommended{r:5px;stroke:#0b655d;stroke-width:2px;paint-order:normal}
-.tuning .plot path,.tuning .plot text{pointer-events:none}
-.tuning [data-trial]{cursor:pointer;transition:r .1s;stroke:transparent;stroke-width:9px;paint-order:stroke}
-.tuning [data-trial]:hover,.tuning [data-trial]:focus-visible,.tuning [data-trial][aria-pressed=true]{outline:0;r:5.5px;stroke:#112c4c28}
+.csv-hint{margin:8px 0;color:#435d77;font-size:13px}.csv-hint code{user-select:all;white-space:normal;color:#075e55;overflow-wrap:anywhere}
+.trial-head,.trial-stats,.scatter figcaption,.chart-foot{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px 16px}
+.trial-stats{gap:7px;color:#415d75}.trial-stats b{color:#123b5c;font-size:18px}
+.trial-head .tabs,.criteria{margin:0}.trial-tabs button:disabled{color:#748493;background:#f6f8fa;cursor:default}
+.criteria summary{list-style:none;font:bold 14px/18px Georgia,serif;color:#1d6080;
+  width:20px;height:20px;border:1px solid #88a9bd;background:#f2f8fc;border-radius:50%;text-align:center}
+.criteria summary::-webkit-details-marker{display:none}
+.criteria[open] summary,.criteria summary:hover{background:#135374;color:#fff}
+.criteria>div{position:absolute;z-index:5;left:0;max-width:100%;margin-top:8px;padding:17px 20px;border-radius:10px;
+  background:white;border:1px solid #c6d8e7;box-shadow:0 8px 30px #18395526;color:#3c576c;font-size:14px}
+.criteria ol{margin:7px 0;padding-left:1.5em}.criteria strong{color:#104b61}
+.trial-info{font-size:13px;color:#496279;margin:12px 0 0;line-height:1.85}
+.trial-info[open] summary{margin-bottom:6px}.trial-info summary{font-size:13px;font-weight:500}
+.trial-info ul{margin:5px 0;padding-left:20px}
+.trial-warning{font-size:14px;color:#934322;margin-top:10px}
+.scatter{--dot:#117a71;--ring:#a3dbd2;background:linear-gradient(#f8fbfd,#f4f8fb);padding:16px 23px 12px}
+.scatter[data-status=fail]{--dot:#b15829;--ring:#f1c29a}
+.scatter figcaption{margin-bottom:0}.scatter figcaption small{font-weight:450}
+.axes{position:relative;margin:22px 23px 28px 57px;height:234px}
+.xtick,.ytick{position:absolute;pointer-events:none}
+.xtick{top:0;height:100%;border-left:1px dashed #dbe6ed}
+.ytick{left:0;width:100%;border-bottom:1px solid #dbe6ed}
+.axes small{position:absolute;font-size:12px;font-variant-numeric:tabular-nums}
+.xtick small{top:100%;margin-top:4px;transform:translateX(-50%)}
+.ytick small{right:100%;margin-right:10px;bottom:0;transform:translateY(50%)}
+.axes .dot{position:absolute;transform:translate(-50%,50%);border:2px solid white;min-width:15px;height:15px;
+  border-radius:50%;background:var(--dot);padding:0;box-shadow:0 0 0 1px var(--ring);font-size:12px;color:white;
+  line-height:1;font-weight:650;transition:box-shadow .12s}
+.axes .dot:not(:empty){width:28px;height:28px}
+.axes .dot.recommended{box-shadow:0 0 0 2px #194b87,0 0 0 6px #194b871a;z-index:1}
+.axes .dot:hover,.axes .dot[aria-pressed=true],.axes .dot:focus-visible{outline:0;box-shadow:0 0 0 2px #153e67,0 0 0 6px var(--ring);z-index:2}
+.axes .dot.recommended{background:#174e91}
+.axis-x{text-align:center;color:#3f596f;font-size:13px;margin:0 0 9px 34px}
+.chart-foot{border-top:1px solid #dae6ee;padding-top:10px;font-size:13px;color:#53677b}
+.point-count{color:#183f5b;font-weight:600}.scatter .reading{font-size:13px;color:#425e75;margin:6px 0 0}
+.chart-foot span:first-child:before,.chart-foot b:before{content:"";display:inline-block;margin:0 6px 1px 1px;width:9px;height:9px;border-radius:50%;background:var(--dot)}
+.chart-foot b{margin-left:20px;color:#174e91;font-weight:600}
+.chart-foot b:before{background:#174e91;outline:1px solid #174e91;outline-offset:2px}
 .tuning [role=tooltip]{position:absolute;z-index:3;background:#112f50;border-radius:7px;box-shadow:0 4px 9px #152e4725;pointer-events:none;color:white;font-size:13px;padding:8px 13px;max-width:100%;font-variant-numeric:tabular-nums}
+.trial-nav,.overlap{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.trial-nav{margin-left:auto}.trial-nav button,.overlap button{font-size:13px;padding:3px 9px}
+.trial-nav button:disabled{opacity:.48;cursor:default}.overlap{margin-top:12px;gap:4px}
+.overlap small{margin-right:6px}.overlap button{color:#215477;font-size:12px;padding:2px 7px}
+.overlap button[aria-pressed=true]{color:#fff;background:#195075;border-color:#195075}
+.trial-nav button:not(:disabled):hover,.overlap button[aria-pressed=false]:hover{border-color:#13786d;color:#07665b}
+@media(max-width:680px){.scatter{padding:12px}.axes{margin:18px 13px 26px 41px;height:195px}
+.axes small{font-size:10px}.ytick small{margin-right:4px}.chart-foot,.axis-x{font-size:12px}
+.xtick:nth-child(even) small{display:none}.axes .dot:not(:empty){width:23px;height:23px;font-size:11px}
+.trial-nav{margin-left:0;width:100%}.trial-label{gap:6px}.trial-nav button:last-child{margin-left:auto}}
 .trial-detail{background:#f5f9fd;border:1px solid #d7e5f3;border-radius:12px;padding:16px 20px;margin:14px 0 0}
 .trial-detail table{background:white}.trial-label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .trial-label strong{color:#164669}.trial-label span{border-radius:6px;background:#e4effe;color:#244f84;font-size:12px;padding:4px 10px}
 .trial-label span.pass{background:#dff3ee;color:#0c695f}.trial-label span.fail{background:#fce7db;color:#8d4112}
-.trial-label button{margin-left:auto;font-size:13px;padding:4px 10px}
-.trial-grid{display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,1fr);align-items:start;gap:22px}
-.trial-grid h4{margin:16px 0 8px}.trial-grid>div{min-width:0}.trial-grid .table{margin-top:0}
+.trial-grid{display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,1fr);gap:22px}
+.trial-grid h4{margin:16px 0 8px}.trial-grid>div{min-width:0;display:flex;flex-direction:column}
+.trial-grid .table{margin:0;display:flex;flex:1}.trial-grid table{align-self:stretch}
+.trial-grid td,.trial-grid th{vertical-align:middle}.trial-detail>.note,.trial-grid .note{margin-bottom:0}
 .trial-grid td,.trial-grid th{min-width:0;padding:9px 11px;font-size:13px;text-align:right;white-space:nowrap}
 .trial-grid th:first-child{text-align:left}.trial-grid tbody th{font-weight:500;background:transparent;border-top:1px solid #e0e8f1}
 .trial-grid td.metric{text-align:right;font-weight:600}.trial-grid dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;margin:0;background:#fff;border:1px solid #dbe7ee;border-radius:9px;padding:0 13px}
 .trial-grid dl div{display:flex;align-items:baseline;justify-content:space-between;gap:5px 9px;flex-wrap:wrap;border-bottom:1px solid #edf1f5;padding:9px 0;overflow-wrap:anywhere}
 .trial-grid dl div:nth-last-child(-n+2){border-bottom:0}
 .trial-grid dt{color:#466079;font-size:13px}.trial-grid dd{margin:0;font-size:13px;color:#0a625b;font-weight:650}
+.trial-grid .request{margin-top:12px;padding:11px 13px;display:flex;flex:1;flex-direction:column}
+.trial-grid textarea{font-size:12px;line-height:1.55;padding:8px;flex:auto;min-height:9em;resize:none}
+.trial-grid .request-head{font-size:14px}.trial-grid .request-head button{font-size:13px}
 @media(max-width:1080px){.trial-grid{grid-template-columns:minmax(0,1fr);gap:0}}
 @media(max-width:560px){.trial-grid dl{grid-template-columns:1fr}.trial-grid td,.trial-grid th{padding:8px 5px;font-size:12px}
 .trial-grid td:first-child,.trial-grid th:first-child{white-space:normal;min-width:6em}.trial-grid dl div{padding:6px 0}
@@ -620,8 +774,6 @@ td[data-tone=bad]{--ink:233,100,51;color:#872e1a}
 .insights .conclusion p{margin-top:4px;color:#23485a}.insights .conclusion strong{font-size:19px;color:#104840}
 .insights .conclusion+div{border:0;padding-top:0}
 .insights .risk{--accent:#9e491e}.insights .next{--accent:#09675c}
-.insights .risk p,.insights .next p{padding-left:16px;border-left:3px solid #ebc29e}
-.insights .next p{border-color:#87cebf}
 @media(max-width:660px){.insights .conclusion{padding:14px}.insights .conclusion strong{font-size:17px}
 .insights p,.ai>p{font-size:14px}.insights p strong{font-size:15px}.insights>div+div{margin-top:17px;padding-top:16px}}
 @media(max-width:680px){.trial-detail{padding:13px}.tuning [role=tooltip]{font-size:11px}
@@ -629,7 +781,8 @@ td[data-tone=bad]{--ink:233,100,51;color:#872e1a}
 .model-params td:nth-child(n){width:auto;min-width:0;padding:8px 10px;font-size:13px;white-space:normal}
 .model-params td:nth-child(3){grid-column:1/-1;border-top:none;padding-top:0}
 .model-params td:nth-child(3):before{content:"AI 解读（仅供参考）　";color:#0e7267;font-size:12px}}
-@media print{.js .tuning .trial-head.interactive,.tuning [role=tooltip],.trial-label button{display:none!important}}
+@media print{.tuning [role=tooltip],.trial-label button,.overlap,.criteria,.trial-grid .request{display:none!important}
+.js .tuning .scatter.interactive{display:block!important;print-color-adjust:exact}}
 
 """
 
@@ -817,27 +970,38 @@ def score_controls(root, record, ref, settings):
 {''.join(blocks)}</div><noscript><p>当前浏览器未启用脚本，以下为正式评估结果。</p></noscript>"""
 
 
+def overview_html(stage, data, record):
+    intro, result, evidence = overview(stage, data)
+    main = f"<strong>{cell(result)}</strong>" if result else ""
+    lines = (record.get("ai_analysis") or "").splitlines()
+    conclusion = next((line.strip()[3:].strip() for line in lines if line.strip().startswith("总结：")), "")
+    opinion = ""
+    if conclusion:
+        opinion = '<p class="judgment"><b>AI 判断 · 仅供参考</b>' + cell(conclusion.replace("｜", "。", 1)) + '</p>'
+    return ('<section class="overview"><h2>报告概览</h2><p>' + cell(intro) + main + cell(evidence)
+            + '</p>' + opinion + '</section>')
+
+
 def render(root, stage, data, record, sample=False):
     title = data["报告标题"]
     meta = [Path(root).name, STAGE_NAMES[stage]]
     if record.get("completed_at") is not None:
         dt = datetime.fromtimestamp(record["completed_at"], timezone.utc).astimezone()
         meta.append(dt.isoformat(sep=" ", timespec="seconds"))
-    if record.get("started_at") is not None and record.get("completed_at") is not None:
-        seconds = record["completed_at"] - record["started_at"]
-        if seconds >= 0:
-            minutes, remaining = divmod(round(seconds, 1), 60)
-            duration = (f"{int(minutes)} 分 " if minutes else "") + (f"{remaining:g} 秒" if remaining else "")
-            meta.append("用时 " + (duration.strip() or "不足 0.1 秒"))
+    duration = elapsed_hms(record)
+    if duration:
+        meta.append("用时 " + duration)
     subtitle = "　·　".join(meta)
     config_md, config_html = settings_tables(stage, data.get("settings"))
     md = ["# " + md_text(title), md_text(subtitle), "<details><summary>本次执行参数</summary>",
           config_md, "</details>"]
     number = STAGE_IDS.index(stage) + 1
     banner = "模拟数据 · 仅供演示" if sample else "风控建模"
+    explanation = '<p class="note">' + cell(data["报告说明"]) + '</p>' if data.get("报告说明") else ""
     body = ['<header><div class="eyebrow"><strong>%s</strong><b>%02d / 05</b></div>'
             '<h1>%s</h1><small>%s</small></header>' % (banner, number, cell(title), cell(subtitle)),
-            '<details class="trace"><summary>本次执行参数</summary>' + config_html + '</details>']
+            overview_html(stage, data, record),
+            '<details class="trace"><summary>本次执行参数</summary>' + explanation + config_html + '</details>']
     preview_ref = data.get("转分试算")
     params = model_parameters(data) if stage == "model_train" else {}
     tuning = data.get("超参数寻优信息") or {}
@@ -846,6 +1010,8 @@ def render(root, stage, data, record, sample=False):
         recommended = None
     notes = record.get("parameter_notes") or {}
     data = display_data(data)
+    if stage == "model_train":
+        group_training_settings(data)
     if stage == "feature_select":
         stats = data.pop("统计分析", {}) or {}
         review = data.pop("筛选复核", {}) or {}
@@ -861,12 +1027,11 @@ def render(root, stage, data, record, sample=False):
         value = data[key]
         if key == "报告说明":
             md.append(md_text(value))
-            body.append('<p class="note">' + cell(value) + '</p>')
             continue
         label = {"leaderboard": "验证集模型排名（leaderboard）", "等频十分箱结果分析": "概率等频十分箱",
                  "模型性能指标": "最终模型性能指标" if params else "模型性能指标"}.get(key, key)
         if key == "模型性能指标" and isinstance(value, dict) and tuning:
-            chosen = "本次备选模型" if "选解提示" in value else "本次推荐模型"
+            chosen = "本次备选模型" if "选解提示" in value or tuning.get("可行解数") == 0 else "本次推荐模型"
             source = f"试验 {recommended}" if recommended is not None else "未记录试验编号"
             label = f"{chosen} · {source} · 最终模型性能指标"
         if key == "分箱排序" and isinstance(value, dict):
@@ -879,12 +1044,24 @@ def render(root, stage, data, record, sample=False):
                 if trials:
                     if len(trials) != summary.get("完成试验数"):
                         summary["KS 曲线记录数"] = len(trials)
-                    summary["逐轮明细"] = "点选 HTML 中的 KS 曲线节点，或按试验编号查看本次结果 JSON。"
+                    summary["逐轮明细"] = "在 HTML 中点选展示的试验，或按编号查看本次结果 JSON。完整寻优 CSV 需在重训前按需下载。"
             text = markdown(summary, 3)
-            if key == "超参数寻优信息" and isinstance(value, dict):
-                meta = {k: v for k, v in value.items() if k not in ("寻优KS", "推荐试验编号")}
-                content = html_body(meta, 3, (key,)) if meta else ""
-                content += tuning_view(value.get("寻优KS") or [], data.get("settings") or {}, recommended)
+            if key == "模型训练设置":
+                content = '<div class="train-setup">' + html_body(value, 3, (key,)) + '</div>'
+            elif key == "超参数寻优信息" and isinstance(value, dict):
+                meta = {k: v for k, v in value.items() if k not in ("寻优KS", "推荐试验编号", "完成试验数", "可行解数")}
+                path = TRIALS_CSV
+                csv_hint = ""
+                if (path in (record.get("artifacts") or {}) and within(root, path).is_file()
+                        and file_stamp(within(root, path)) == record["artifacts"][path]):
+                    token = record.get("launch_token")
+                    ref = f'项目「{cell(Path(root).name)}」训练任务 {cell(token)} 的' if token else '本次模型训练的'
+                    csv_hint = ('<p class="csv-hint">完整记录仅保留到下次训练开始。需要留存时，请在重训前发送'
+                                f' <code>帮我下载{ref}完整寻优记录 optuna_trials.csv</code></p>')
+                content = tuning_view(value.get("寻优KS") or [], data.get("settings") or {}, recommended, tuning,
+                                      csv_hint, (Path(root) / "data/model_train_spec_lightgbm.json").is_file())
+                if meta:
+                    content += html_body(meta, 3, (key,))
             elif key == "筛选统计与复核":
                 content = html_body(value, 3, (key,))
                 if review.get("入选边界"):
@@ -1111,6 +1288,9 @@ def deliver(root, request):
     result = dict(ok=True, task_id=task_id, stage=stage, html=item["html"], bytes=item["bytes"],
                   sha256=item["sha256"], reused=item["reused"],
                   chat_markdown=chat_markdown(root, stage, json.loads(raw), record))
+    if record.get("completed_at") is not None:
+        stamp = datetime.fromtimestamp(record["completed_at"], timezone.utc).astimezone().strftime("%Y%m%d_%H%M%S")
+        result["local_filename"] = f"{STAGE_IDS.index(stage)+1:02d}_{STAGE_NAMES[stage]}_{stamp}.html"
     if item["reused"] and "analysis" not in request:
         result["analysis"] = item["analysis"]
         if item.get("parameter_notes"):

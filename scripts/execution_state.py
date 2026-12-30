@@ -10,6 +10,7 @@ from common import (DATA_EXTS, STAGE_IDS, STAGE_NAMES, SKILL_DIR, config_path, l
 from platform_process import IS_WINDOWS
 
 ACTIVE = {"starting", "running", "stopping"}
+TRIALS_CSV = "outputs/model_train/outputs/optuna_trials.csv"
 SECTIONS = {
     "data_analysis": ["样本整体概述", "特征分析", "违约率分析"],
     "data_clean_split": ["数据清洗概览", "数据切分方式", "数据集分布"],
@@ -302,7 +303,7 @@ def stage_statuses(root):
         record = read_record(receipt_path(root, stage))
         item = {"stage": stage, "name": STAGE_NAMES[stage], "state": "not_started"}
         if record:
-            item.update(state=record.get("status", "unknown"), log=record.get("log"),
+            item.update(state=record.get("status", "unknown"), log=record.get("log"), task_id=record.get("launch_token"),
                         error=record.get("error"), completed_at=record.get("completed_at"))
         elif result.exists():
             item.update(state="untracked", reason="存在历史结果，但没有本执行器的成功记录")
@@ -332,6 +333,12 @@ def stage_statuses(root):
                         reasons.append("前置环节 %s 结果更新时间更晚" % prior)
                 current_artifacts = artifact_stamp(root, stage)
                 expected_artifacts = record.get("artifacts", {})
+                # A rerun upstream can stale this report before the next training
+                # clears the still-downloadable CSV. Bind the download to its run.
+                if (stage == "model_train" and record.get("stage") == stage and item["task_id"]
+                        and record.get("workdir") == str(root) and TRIALS_CSV in expected_artifacts
+                        and current_artifacts.get(TRIALS_CSV) == expected_artifacts[TRIALS_CSV]):
+                    item["trials_csv"] = str(within(root, TRIALS_CSV))
                 for name in sorted(set(current_artifacts) - set(expected_artifacts)):
                     reasons.append("产物目录新增文件：" + name)
                 for name, expected in expected_artifacts.items():

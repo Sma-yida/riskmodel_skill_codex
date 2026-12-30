@@ -1,6 +1,7 @@
 """离线报告图形。只消费表格中的统计值，不访问业务样本，不加载外部资源。"""
 from html import escape
-from math import ceil, floor, isfinite, log10
+from math import floor, isfinite, log10
+import json
 import re
 
 
@@ -66,17 +67,92 @@ def ordered_bin(label):
     return left < right and (left, right) != (-10000, -9999)
 
 
-def plot(rows, key, title, first, second=None, lines=False):
-    """柱线图使用左右独立刻度。两条 KS 曲线共用刻度。没有坏率的箱不连线。"""
+def trial_series(rows, tuning, recommended):
+    """仅对报告候选分组排序。使用训练返回的达标状态和推荐编号，不重算选解。"""
+    dataset = tuning.get("最终选解数据集")
+    if not dataset:
+        dataset = "oot_main" if any("oot_main" in (row.get("指标") or {}) for row in rows) else "test"
+    completed = tuning.get("完成试验数")
+    total = max(len(rows), completed if type(completed) is int else 0)
+    stats = {"dataset": dataset, "passed": 0, "failed": 0, "invalid": total - len(rows),
+             "duplicate": 0, "unknown": 0, "notes": []}
+
+    def note(text):
+        if total <= 60:
+            stats["notes"].append(text)
+
+    if stats["invalid"]:
+        note(f'有 {stats["invalid"]} 轮缺少试验记录，无法核对编号。')
+
+    valid = []
+    for row in rows:
+        number = row.get("试验编号")
+        if type(number) is not int or number < 0:
+            stats["invalid"] += 1
+            note("试验编号缺失或无效。")
+            continue
+        metrics = row.get("指标") or {}
+        train = row.get("训练集KS", (metrics.get("train") or {}).get("KS"))
+        test = row.get("测试集KS", (metrics.get("test") or {}).get("KS"))
+        score = test if dataset == "test" else (metrics.get(dataset) or {}).get("KS")
+        errors = []
+        for name, value in {"train": train, "test": test, dataset: score}.items():
+            if type(value) not in (int, float) or not isfinite(value):
+                errors.append(f"{name} KS 缺失或无效")
+            elif value <= 0:
+                errors.append(f"{name} KS 为 {value}")
+        if errors:
+            stats["invalid"] += 1
+            note(f'试验 {number} 的 {"、".join(errors)}，未参与排名。')
+            continue
+        valid.append({**row, "训练集KS": train, "测试集KS": test, "选解KS": score, "选解KS差值": train - score})
+
+    # 先处理推荐项，其余按编号升序，确保合并说明始终指向保留的编号。
+    valid.sort(key=lambda r: (r["试验编号"] != recommended, r["试验编号"]))
+    groups = {True: [], False: []}
+    seen = {}
+    for row in valid:
+        number = row["试验编号"]
+        # 缺失参数的历史记录无法判重。用未格式化的参数、指标和状态比对，避免同分误并。
+        if row.get("参数"):
+            key = json.dumps({k: v for k, v in row.items() if k != "试验编号"}, sort_keys=True, ensure_ascii=False)
+            if key in seen:
+                kept = seen[key]
+                kept["出现次数"] = kept.get("出现次数", 1) + 1
+                stats["duplicate"] += 1
+                note(f'试验 {number} 与试验 {kept["试验编号"]} 参数、指标和状态相同，已合并。')
+                continue
+            seen[key] = row
+        passed = row.get("满足选解条件")
+        if type(passed) is not bool:
+            stats["unknown"] += 1
+            note(f"试验 {number} 的达标状态未知，未参与排名。")
+            continue
+        groups[passed].append(row)
+
+    result = []
+    for passed, name in ((True, "passed"), (False, "failed")):
+        group = groups[passed]
+        stats[name] = len(group)
+        group.sort(key=lambda r: (-r["选解KS"], abs(r["选解KS差值"]), r["试验编号"]))
+        selected = group[:30]
+        for rank, row in enumerate(group, 1):
+            row["组内排名"] = rank
+            if rank > 30 and row["试验编号"] == recommended:
+                selected[-1] = row
+        result.extend(selected)
+    return result, stats
+
+
+def plot(rows, key, title, first, second=None):
+    """柱线图使用左右独立刻度。没有坏率的箱不连线。"""
     if not rows or any(row.get(key) in (None, "") for row in rows):
         return ""
     fields = [first, second] if second else [first]
-    data = [series(rows, name, gaps=lines or name == second) for name in fields]
-    if not all(data) or (lines and second and data[0][1] != data[1][1]):
+    data = [series(rows, name, gaps=name == second) for name in fields]
+    if not all(data):
         return ""
     peaks = [max((v for v in values if v is not None), default=0) for values, _ in data]
-    if lines:
-        peaks = [max(peaks)] * len(data)
     peaks = [axis_limit(p, unit) for p, (_, unit) in zip(peaks, data)]
     count = len(rows)
     labels = [str(r[key]) for r in rows]
@@ -85,32 +161,26 @@ def plot(rows, key, title, first, second=None, lines=False):
     if numbered:
         labels = [str(i + 1) for i in range(count)]
     slant = max(map(len, labels)) > 5 and count > 3
-    dense = count > 24 and lines
-    width = 820 if dense else max(520 if key == "分箱" else 690, count * (44 if key == "分箱" else 60) + 136)
+    width = max(520 if key == "分箱" else 690, count * (44 if key == "分箱" else 60) + 136)
     left, right, top, bottom = 68, width - 65, 20, 208
     step = (right - left) / count
     height = bottom + (min(158, 36 + max(map(len, labels)) * 6) if slant else 36)
-    trials = lines and key == "试验编号"
     parts = ['<figure><figcaption>%s</figcaption><div class="legend">' % escape(title)]
     for i, field in enumerate(fields):
-        side = "" if lines or not second else (" · 左轴" if not i else " · 右轴")
+        side = "" if not second else (" · 左轴" if not i else " · 右轴")
         parts.append('<span class="s%d">%s%s</span>' % (i, escape(field), side))
     parts.append('</div><div class="plot"><svg viewBox="0 0 %d %d" role="img" aria-label="%s" style="min-width:%dpx">'
                  % (width, height, escape(title), width * (.75 if key == "分箱" else .78)))
-    if width <= 760 and not dense and max(map(len, labels)) <= 11:
+    if width <= 760 and max(map(len, labels)) <= 11:
         parts[-1] = parts[-1].replace('<svg ', '<svg class="compact" ')
-    if trials:
-        parts[-1] = parts[-1].replace('role="img"', 'role="group"')
     for i in range(5):
         y = bottom - (bottom - top) * i / 4
         parts.append(f'<path d="M{left} {y}H{right}" stroke="#dce5ef"/>')
-        for j in range(1 if lines else len(fields)):
+        for j in range(len(fields)):
             x, anchor = (left - 8, "end") if not j else (right + 8, "start")
             label = f"{peaks[j] * i / 4:g}" + data[j][1]
             parts.append(f'<text x="{x}" y="{y+4}" text-anchor="{anchor}">{label}</text>')
     for i, label in enumerate(labels):
-        if dense and i % ceil(count / 10):
-            continue
         x = left + (i + .5) * step
         rotate, anchor = ("rotate(-43)", "end") if slant else ("", "middle")
         parts.append(f'<text transform="translate({x:.2f} {bottom+18}) {rotate}" text-anchor="{anchor}">{escape(label)}</text>')
@@ -124,7 +194,7 @@ def plot(rows, key, title, first, second=None, lines=False):
             x = left + (i + .5) * step
             y = bottom - (bottom - top) * (val / peaks[j])
             tip = '<title>%s · %s %s</title>' % tuple(escape(str(s)) for s in (rows[i][key], fields[j], rows[i][fields[j]]))
-            if not lines and j == 0:
+            if j == 0:
                 parts.append(f'<rect x="{x-step*.285:.2f}" y="{y:.2f}" width="{step*.57:.2f}" height="{bottom-y:.2f}" rx="3" fill="#538bd8">{tip}</rect>')
             else:
                 point = f"{x:.2f} {y:.2f}"
@@ -132,15 +202,10 @@ def plot(rows, key, title, first, second=None, lines=False):
                 if previous and connect:
                     parts.append(f'<path d="M{previous}L{point}" stroke="{color}" stroke-width="2.4" fill="none"/>')
                 previous = point if connect else None
-                if second and not lines and not numbered and step >= 49 and count <= 16:
+                if second and not numbered and step >= 49 and count <= 16:
                     label = escape(display_number(rows[i][fields[j]]))
                     parts.append(f'<text class="label" x="{x:.2f}" y="{y-10:.2f}" text-anchor="middle">{label}</text>')
-                action = ""
-                if trials:
-                    label = f"试验 {rows[i][key]} · {fields[j]} {rows[i][fields[j]]}"
-                    action = (f' data-trial="{i}" role="button" aria-label="{escape(label)}" '
-                              f'tabindex="{0 if j == 0 and (not dense or i == 0) else -1}"')
-                parts.append(f'<circle{action} cx="{x:.2f}" cy="{y:.2f}" r="{2 if dense else 3.8}" fill="{color}" stroke="white">{tip}</circle>')
+                parts.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="3.8" fill="{color}" stroke="white">{tip}</circle>')
     axis = "横轴按原顺序编号，悬停可查看完整名称。" if numbered else ""
     if key == "分箱" and not all(ordered_bin(row[key]) for row in rows):
         axis += "特殊值或类别只比较各箱坏率，不判断变化趋势。"
@@ -154,8 +219,6 @@ def chart(path, rows):
     if path in (("违约率分析", "按渠道"), ("违约率分析", "按月份")):
         key = path[-1][1:]
         return plot(rows, key, key + "样本量与违约率", "样本总量", "违约率")
-    if path == ("超参数寻优信息", "寻优KS"):
-        return plot(rows, "试验编号", "寻优过程 · KS", "训练集KS", "测试集KS", lines=True)
     if path == ("分数转换结果", "分数分箱统计"):
         return plot(rows, "分数区间", "转分后各分数段表现", "样本占比", "坏率")
     if path == ("分数分箱统计",):

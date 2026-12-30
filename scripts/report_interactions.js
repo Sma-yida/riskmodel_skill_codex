@@ -55,7 +55,20 @@ function copyPrompt(panel, action, text, config) {
   const rows = JSON.parse(data.textContent);
   const group = data.closest(".tuning");
   const detail = group.querySelector(".trial-detail");
-  const tooltip = group.querySelector("[role=tooltip]"), points = group.querySelectorAll("[data-trial]");
+  const chart = group.querySelector(".scatter"), axes = chart.querySelector(".axes");
+  const tooltip = group.querySelector("[role=tooltip]");
+  const tabs = group.querySelectorAll("[data-status]");
+  const info = group.querySelector(".criteria");
+  const selected = row => String(row.试验编号) === group.dataset.recommended;
+  const status = row => row.满足选解条件 ? "pass" : "fail";
+  const positions = new Map();
+  let active = [];
+
+  info.addEventListener("keydown", e => {
+    if (e.key === "Escape") {info.open = false; info.querySelector("summary").focus();}
+  });
+  document.addEventListener("click", e => {if (!info.contains(e.target)) info.open = false;});
+
   function metric(v, key) {
     if (!Number.isFinite(v)) return "—";
     const ratio = key === "整体坏率";
@@ -63,65 +76,77 @@ function copyPrompt(panel, action, text, config) {
     const value = x && Math.abs(x) < .001 ? (x > 0 ? "<0.001" : ">−0.001") : Number(x.toFixed(3));
     return value + (ratio ? "%" : "");
   }
-  function showTip(point) {
-    const row = rows[point.dataset.trial], box = point.getBoundingClientRect(), base = group.getBoundingClientRect();
-    tooltip.textContent = "试验 " + row.试验编号 + "　训练 KS " + row.训练集KS.toFixed(6) + "　测试 KS " + row.测试集KS.toFixed(6);
+  function showTip(point, members) {
+    const row = members[0], box = point.getBoundingClientRect(), base = group.getBoundingClientRect();
+    const label = members.length > 1 ? members.length + " 次试验共用此点，点击查看编号" : "试验 " + row.试验编号;
+    tooltip.textContent = label + "　选解 KS " + row.选解KS.toFixed(6) + "　差值 " + row.选解KS差值.toFixed(6);
     tooltip.hidden = false;
     const left = box.left + box.width/2 - base.left - tooltip.offsetWidth/2;
     tooltip.style.left = Math.max(0, Math.min(left, base.width - tooltip.offsetWidth)) + "px";
-    tooltip.style.top = (box.top - base.top - tooltip.offsetHeight - 10) + "px";
+    tooltip.style.top = (box.top - base.top - tooltip.offsetHeight - 8) + "px";
   }
-  function metricTable(parent, groups, keys) {
+  function metricTable(parent, row) {
+    const sets = {train:{KS:row.训练集KS},test:{KS:row.测试集KS},...row.指标};
     const table = append(append(parent, "div", null, "table"), "table");
     const header = table.createTHead().insertRow();
     append(header, "th", "指标").scope = "col";
-    for (const [name] of groups) {
+    for (const name of Object.keys(sets)) {
       const label = name === "train" ? "训练集" : name === "test" ? "测试集" : name;
       append(header, "th", label).scope = "col";
     }
     const body = table.createTBody();
-    for (const key of keys) {
+    const keys = new Set(Object.values(sets).flatMap(v => Object.keys(v || {})));
+    const primary = ["KS", "AUC", "KS差值", "PSI", "高风险10% Lift", "低风险10% Lift"];
+    for (const key of [...primary.filter(k => keys.has(k)), ...[...keys].filter(k => !primary.includes(k))]) {
       const tr = body.insertRow();
       append(tr, "th", key).scope = "row";
-      for (const [, values] of groups) append(tr, "td", metric(values[key], key), "metric");
+      for (const values of Object.values(sets)) append(tr, "td", metric(values?.[key], key), "metric");
     }
   }
-  function selectTrial(index) {
+  function selectTrial(row) {
     tooltip.hidden = true;
-    for (const dot of points) dot.setAttribute("aria-pressed", String(dot.dataset.trial === index));
+    const place = positions.get(row);
+    for (const point of axes.querySelectorAll("button")) point.setAttribute("aria-pressed", String(place?.point === point));
     detail.replaceChildren();
-    detail.hidden = index === "";
-    if (detail.hidden) return;
-    const row = rows[index], title = append(detail, "div", null, "trial-label");
-    const selected = String(row.试验编号) === group.dataset.recommended;
-    const label = selected ? (row.满足选解条件 === false ? "本次备选模型" : "本次推荐模型") : "候选模型";
+    detail.hidden = !place;
+    if (!place) return;
+    place.current = row;
+    const title = append(detail, "div", null, "trial-label");
+    const label = selected(row) ? (row.满足选解条件 ? "本次推荐模型" : "本次备选模型") : "候选模型";
     append(title, "strong", "试验 " + row.试验编号 + " · " + label);
-    if (typeof row.满足选解条件 === "boolean")
-      append(title, "span", row.满足选解条件 ? "满足选解条件" : "未满足全部选解条件", row.满足选解条件 ? "pass" : "fail");
+    append(title, "span", (row.满足选解条件 ? "达标" : "未达标") + "组第 " + row.组内排名 + " 名", status(row));
     if (row.帕累托前沿) append(title, "span", "帕累托前沿");
-    const close = append(title, "button", "收起");
-    close.type = "button";
-    close.onclick = () => {
-      selectTrial("");
-      group.querySelector('[data-trial="' + index + '"]').focus({preventScroll:true});
-      tooltip.hidden = true;
-    };
+    if (row.出现次数) append(title, "span", "相同记录共 " + row.出现次数 + " 次");
+    const nav = append(title,"div",null,"trial-nav");
+    const at = active.indexOf(row);
+    for (const [delta, text] of [[-1,"上一项"],[1,"下一项"],[0,"收起"]]) {
+      const item = append(nav,"button",text);
+      item.disabled = !active[at+delta];
+      item.onclick = () => {
+        const next = delta ? active[at+delta] : null;
+        selectTrial(next);
+        const target = delta ? detail.querySelectorAll(".trial-nav button")[delta < 0 ? 0 : 1] : place.point;
+        (target.disabled ? detail.querySelector(".trial-nav button:not(:disabled)") : target).focus({preventScroll:true});
+        tooltip.hidden = true;
+      };
+    }
+    if (place.members.length > 1) {
+      const list = append(detail,"div",null,"overlap");
+      append(list,"small","这 " + place.members.length + " 次试验的选解集 KS 和 KS 差值相同，点击编号比较参数");
+      for (const member of place.members) {
+        const item = append(list,"button","试验 " + member.试验编号);
+        item.setAttribute("aria-pressed",String(row === member));
+        item.onclick = () => {
+          selectTrial(member);
+          detail.querySelector('.overlap [aria-pressed=true]').focus({preventScroll:true});
+        };
+      }
+    }
+    if (row.未达标原因) append(detail,"p","未达标原因　" + row.未达标原因 + "。","trial-warning");
     const columns = append(detail,"div",null,"trial-grid");
     const results = append(columns,"div");
     append(results, "h4", "各数据集表现");
-    const groups = Object.entries(row.指标 || {});
-    const keys = [...new Set(groups.flatMap(([,v]) => Object.keys(v)))];
-    if (groups.length) {
-      const primary = ["KS", "AUC", "KS差值", "PSI", "高风险10% Lift", "低风险10% Lift"];
-      metricTable(results, groups, primary.filter(k => keys.includes(k)));
-      const more = keys.filter(k => !primary.includes(k));
-      if (more.length) {
-        const block = append(results,"details");
-        append(block, "summary", "更多分段指标与单调性");
-        metricTable(block, groups, more);
-      }
-    }
-    if (!groups.length) append(results,"p","本次没有分数据集指标。","note");
+    metricTable(results,row);
     const params = Object.entries(row.参数 || {});
     const settings = append(columns, "div");
     append(settings, "h4", "本轮参数");
@@ -133,37 +158,92 @@ function copyPrompt(panel, action, text, config) {
         append(block,"dd",String(v));
       }
     } else append(settings,"p","本次寻优记录中没有可用的参数明细。","note");
-    append(detail, "p", "数据来自寻优记录。破折号表示未记录有效值。查看候选试验不会改变上方最终模型。", "note");
     if (row.可重训参数) {
-      copyPrompt(append(detail,"div"), "重新训练",
-        "重新训练 LightGBM，关闭超参数寻优，使用以下指定参数。",
-        {lightgbm_params:row.可重训参数});
-    } else append(detail, "p", "本轮记录缺项或取值不符合训练配置，无法生成准确的重训提示词。", "note");
+      copyPrompt(append(settings,"div"), "重新训练",
+        "重新训练 LightGBM，关闭超参数寻优，使用以下指定的模型参数进行训练。", row.可重训参数);
+      const hint = append(settings,"p",null,"note");
+      append(hint,"b","提示　");
+      hint.append("复现需使用相同的数据、特征顺序和程序版本。");
+    } else append(settings, "p", "本轮记录缺项或取值不符合训练配置，无法生成准确的重训提示词。", "note");
+    append(detail, "p", "指标来自寻优记录，破折号表示未记录有效值。查看候选试验不会改变最终模型。", "note");
   }
-  for (const point of points) {
-    if (String(rows[point.dataset.trial].试验编号) === group.dataset.recommended) {
-      point.classList.add("recommended");
-      point.setAttribute("aria-label", point.getAttribute("aria-label") + "，本次选中");
-    }
-    point.querySelector("title")?.remove();
-    point.addEventListener("pointerenter", () => showTip(point));
-    point.addEventListener("focus", () => showTip(point));
-    point.addEventListener("pointerleave", () => {tooltip.hidden = true;});
-    point.addEventListener("blur", () => {tooltip.hidden = true;});
-    point.addEventListener("click", () => selectTrial(point.dataset.trial));
-    point.addEventListener("keydown", e => {
-      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        e.preventDefault();
-        const next = Number(point.dataset.trial) + (e.key === "ArrowLeft" ? -1 : 1);
-        group.querySelector('[data-trial="' + next + '"]')?.focus();
-      }
-      if (e.key === "Enter" || e.key === " ") {e.preventDefault(); selectTrial(point.dataset.trial);}
-      if (e.key === "Escape") {selectTrial("");}
-    });
-  }
-  group.querySelector(".plot").addEventListener("scroll", () => {tooltip.hidden = true;});
-})();
 
+  // 给每个轴留出边距。同一坐标共用圆点，原始数值、编号和排名始终独立。
+  function axis(values, horizontal) {
+    const lo = Math.min(...values), hi = Math.max(...values);
+    const pad = Math.max((hi-lo)*.12,.001);
+    const resolution = Math.pow(10,Math.floor(Math.log10(pad)));
+    const start = Math.floor((lo-pad)/resolution)*resolution;
+    const step = Math.ceil((hi+pad-start)/(4*resolution))*resolution;
+    const digits = Math.max(0,Math.round(-Math.log10(resolution)));
+    for (let i=0;i<=4;i++) {
+      const tick = append(axes,"div",null,horizontal ? "xtick" : "ytick");
+      tick.style[horizontal ? "left" : "bottom"] = 25*i+"%";
+      append(tick,"small",(start+step*i).toFixed(digits));
+    }
+    return value => ((value-start)/(4*step)*100)+"%";
+  }
+  function compare(key) {
+    positions.clear();
+    axes.replaceChildren();
+    active = rows.filter(row => status(row) === key);
+    const chosen = active.find(selected);
+    for (const tab of tabs) tab.setAttribute("aria-pressed",String(tab.dataset.status === key));
+    chart.dataset.status = key;
+    chart.querySelector("figcaption span").textContent = group.dataset.dataset + " KS";
+    const last = active[active.length-1];
+    const total = Number(group.querySelector('button[data-status="'+key+'"]').dataset.total);
+    const range = last.组内排名 > active.length
+      ? "前 " + (active.length-1) + " 名及本次选中试验（第 " + last.组内排名 + " 名）"
+      : total > active.length ? "按 KS 取前 " + active.length + " 名" : "已全部展示";
+    chart.querySelector("figcaption small").textContent =
+      "本组可比较 " + total.toLocaleString("zh-CN") + " 个 · " + range;
+    const legend = chart.querySelector(".chart-foot span");
+    legend.textContent = key === "pass" ? "达标" : "未达标";
+    if (chosen) append(legend,"b","本次" + (key === "pass" ? "推荐" : "备选") + " · 试验 " + chosen.试验编号);
+    const x = axis(active.map(r => r.选解KS差值),true);
+    const y = axis(active.map(r => r.选解KS),false);
+    const clusters = new Map();
+    for (const row of active) {
+      const coord = row.选解KS差值 + "/" + row.选解KS;
+      if (!clusters.has(coord)) clusters.set(coord,[]);
+      clusters.get(coord).push(row);
+    }
+    chart.querySelector(".point-count").textContent = "图中 " + active.length + " 次试验，共 " + clusters.size + " 个圆点";
+    chart.querySelector(".reading").textContent = clusters.size < active.length
+      ? "选解集 KS 和 KS 差值都相同的试验共用一个圆点。数字表示试验次数，无数字代表 1 次。点击圆点可按编号查看参数。"
+      : "每个圆点代表 1 次试验。点击圆点查看指标和参数。";
+    for (const members of clusters.values()) {
+      const row = members.find(selected) || members[0];
+      const point = append(axes,"button",members.length > 1 ? members.length : "", "dot");
+      point.classList.toggle("recommended",selected(row));
+      point.dataset.trial = String(rows.indexOf(row));
+      point.style.left = x(row.选解KS差值);
+      point.style.bottom = y(row.选解KS);
+      const descr = members.length === 1 ? "试验 " + row.试验编号 : members.length + " 个试验，点击切换编号";
+      point.setAttribute("aria-label",descr + (selected(row) ? "，含本次选中" : "") +
+        "，选解集 KS " + row.选解KS.toFixed(6) + "，KS 差值 " + row.选解KS差值.toFixed(6));
+      const place = {point,members,current:row};
+      for (const member of members) positions.set(member,place);
+      point.onpointerenter = point.onfocus = () => showTip(point,members);
+      point.onpointerleave = point.onblur = () => {tooltip.hidden = true;};
+      point.onclick = () => selectTrial(place.current);
+      point.onkeydown = e => {
+        if (e.key === "Escape") selectTrial(null);
+        if (!["ArrowLeft","ArrowRight"].includes(e.key)) return;
+        e.preventDefault();
+        const next = active[active.indexOf(place.current) + (e.key === "ArrowLeft" ? -1 : 1)];
+        if (next) {positions.get(next).point.focus({preventScroll:true}); selectTrial(next);}
+      };
+    }
+    selectTrial(chosen || active[0]);
+  }
+  for (const tab of tabs) {
+    tab.disabled = !rows.some(row => status(row) === tab.dataset.status);
+    tab.onclick = () => compare(tab.dataset.status);
+  }
+  compare(status(rows[0]));
+})();
 // Score preview
 (() => {
   const node = id => document.getElementById(id);

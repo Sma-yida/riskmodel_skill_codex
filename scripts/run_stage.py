@@ -1,5 +1,6 @@
 """Start, inspect, wait for or stop modeling stages in the current sandbox."""
 import argparse
+import copy
 import importlib.util
 import json
 import math
@@ -16,7 +17,7 @@ import uuid
 
 from common import (STAGE_IDS, MODELING_DIR, config_path, emit,
                     load_json, resolve_workdir, save_json, sha256)
-from execution_state import (ACTIVE, TaskError, acquire, acquire_task, artifact_stamp, input_stamp,
+from execution_state import (ACTIVE, TRIALS_CSV, TaskError, acquire, acquire_task, artifact_stamp, input_stamp,
                              lock_busy, mutation_lock, read_record, receipt_path, required_artifacts,
                              result_path, stage_statuses, tail, upstream_stamp,
                              validate_config_paths, validate_plan, validate_raw_inputs, validate_result,
@@ -84,8 +85,9 @@ def inspect(root):
             "elapsed_seconds": round((task.get("finished_at") or time.time()) - task.get("started_at", time.time()), 1)}
 
 
-def preflight(root, stages, projected=None):
-    statuses = stage_statuses(root)
+def preflight(root, stages, projected=None, statuses=None):
+    if statuses is None:
+        statuses = stage_statuses(root)
     validate_plan(stages, statuses)
     read_project(root)  # Validate optional project metadata, never machine settings.
     validate_raw_inputs(root, stages)
@@ -169,7 +171,63 @@ def training_notes(root, cfg, explicit):
     return notes
 
 
-def review_task(root, stages, request=None, changes=None, targets=None, probe=True):
+def reuse_parameters(root, stage, proposed):
+    """Only inherit public inputs from a verified result. Never copy paths or read a failed config."""
+    from common import template_path
+    from make_config import diff, user_values
+    record = read_record(receipt_path(root, stage))
+    path = result_path(root, stage)
+    if (record.get("status") != "succeeded" or record.get("stage") != stage
+            or record.get("workdir") != str(root) or not record.get("launch_token")
+            or not path.is_file() or sha256(path) != record.get("result_sha256")):
+        raise TaskError("reuse_unavailable", stage + " 无法核实本项目上次成功结果，请明确本次参数或使用默认模板")
+    result = validate_result(path, stage)
+    user_values(stage, result)  # Require a complete settings section for this version.
+    inherited = set()
+    changes = proposed[stage]
+    if not isinstance(changes, dict):
+        raise ValueError(stage + " 参数应为 JSON 对象")
+    # Switching away from a branch must not carry its inactive controls forward.
+    skip = set()
+    if stage == "model_train":
+        algorithm = changes.get("model_select", result["settings"]["model_select"])
+        if algorithm != "LightGBM" or changes.get("run_hpo") is False:
+            skip.update(("run_hpo", "optimization_mode", "optimization_targets", "n_trials", "ks_gap_threshold", "hpo_params"))
+        for model, group in (("LightGBM", "lightgbm_params"), ("LrScorecard", "lr_scorecard_params"),
+                             ("AutoGluon", "autogluon_params")):
+            if model != algorithm:
+                skip.add(group)
+    for row in diff(stage, load_json(template_path(stage)), result):
+        name, value = row["param"], row["to"]
+        group, _, sub = name.partition(".")
+        if group in skip:
+            continue
+        if sub:
+            fields = changes.setdefault(group, {})
+            if not isinstance(fields, dict):
+                raise ValueError(group + " 参数应为 JSON 对象")
+            if sub in fields:
+                if sub == "score_scale" and isinstance(fields[sub], dict):
+                    fields[sub] = {**value, **fields[sub]}
+                continue
+            fields[sub] = value
+        elif name in changes:
+            continue
+        else:
+            changes[name] = value
+        inherited.add(name)
+    # Date range defaults may themselves have been explicitly confirmed in the last run.
+    if stage == "data_clean_split" and result["settings"]["method"] == "date_range":
+        for key in ("train_split_range", "oot_split_range", "psi_split_range"):
+            if changes.get("split_method") == "date_range" and key not in changes:
+                changes[key] = result["settings"][key]
+                inherited.add(key)
+            elif changes.get("split_method") != "date_range" and key in inherited:
+                del changes[key]
+    return record["launch_token"], inherited
+
+
+def review_task(root, stages, request=None, changes=None, targets=None, probe=True, reuse=()):
     """Prepare and bind one visible request, shared by preview and locked launch."""
     from make_config import prepare
     if targets is None:
@@ -180,8 +238,11 @@ def review_task(root, stages, request=None, changes=None, targets=None, probe=Tr
         if not isinstance(changes, dict) or not set(changes).issubset(stages):
             raise TaskError("invalid_config", "变更必须是本次执行范围内的环节参数对象")
         # Include unmentioned stages too, even if every target value is the default.
-        proposed = {s: changes.get(s, {}) for s in stages}
+        if not set(reuse).issubset(stages) or len(set(reuse)) != len(reuse):
+            raise TaskError("invalid_config", "沿用范围只能包含本次执行的环节，不能重复")
+        proposed = {s: copy.deepcopy(changes.get(s, {})) for s in stages}
         try:
+            previous = {s: reuse_parameters(root, s, proposed) for s in reuse}
             items, errors, warnings = prepare(str(root), proposed)
         except (ValueError, OSError) as exc:
             raise TaskError("invalid_config", str(exc)) from exc
@@ -190,11 +251,20 @@ def review_task(root, stages, request=None, changes=None, targets=None, probe=Tr
         for item in items:
             stage = item["stage"]
             targets[stage] = item["_config"]
-            confirmation.append({k: item[k] for k in ("stage", "name", "parameters", "notes")})
+            if stage in previous:
+                source, inherited = previous[stage]
+                item["reused_task_id"] = source
+                item["notes"].insert(0, "按要求沿用本项目本环节上次成功参数，本次明确指定值优先")
+                for row in item["parameters"]:
+                    if row["param"] in inherited:
+                        row["source"] = "上次成功"
+            confirmation.append({k: item[k] for k in ("stage", "name", "parameters", "notes", "reused_task_id") if k in item})
         warnings.extend(preflight(root, stages, targets))
         for item in confirmation:
             if item["stage"] == "model_train":
                 item["notes"].extend(training_notes(root, targets["model_train"], proposed["model_train"]))
+                if within(root, TRIALS_CSV).is_file():
+                    item["notes"].append("开始重训会清除上次的完整寻优记录。需要保留时，请先下载 optuna_trials.csv，再确认执行。")
             if item["stage"] == "model_eval" and targets["model_eval"]["settings"]["eval_model_type"] is None:
                 train = targets.get("model_train") or validate_config_paths(root, "model_train")
                 item["notes"].append("跟随有效训练模型 " + train["settings"]["model_select"])
@@ -221,20 +291,20 @@ def review_task(root, stages, request=None, changes=None, targets=None, probe=Tr
     return plan
 
 
-def start(root, stages, request=None, approved=None, changes=None):
+def start(root, stages, request=None, approved=None, changes=None, reuse=()):
     if not approved:
         raise TaskError("confirmation_required", "请先 --check 展示本次需求并取得用户确认")
     # A custom script lacking isolation must fail before creating project files.
     checked_custom = request is not None or custom.has_hooks(root, stages)
     if checked_custom:
-        preview = review_task(root, stages, request, changes)
+        preview = review_task(root, stages, request, changes, reuse=reuse)
         custom.require_approval(preview["approval"], approved)
         if not preview["executable"]:
             raise TaskError("custom_unavailable", preview["warnings"][-1])
     lock = acquire(root)
     try:
         targets = {}
-        plan = review_task(root, stages, request, changes, targets, probe=not checked_custom)
+        plan = review_task(root, stages, request, changes, targets, probe=not checked_custom, reuse=reuse)
         custom.require_approval(plan["approval"], approved)
         if not plan["executable"]:
             raise TaskError("custom_unavailable", plan["warnings"][-1])
@@ -497,7 +567,8 @@ def worker(root, fd=None, token=None):
             write_task(root, task)
             if interrupted[0] or stop_requested(root, task):
                 raise TaskError("stopped", "用户停止了任务")
-            preflight(root, [stage])
+            statuses = stage_statuses(root)
+            preflight(root, [stage], statuses=statuses)
             cfg = validate_config_paths(root, stage)
             if sha256(config_path(str(root), stage)) != task["configs"][stage] or input_stamp(root, stage) != task["inputs"][stage]:
                 raise TaskError("inputs_changed", "等待执行期间数据或配置发生变化，请重新确认")
@@ -508,6 +579,10 @@ def worker(root, fd=None, token=None):
                       "upstream": upstream_stamp(root, stage),
                       "log": str(within(root, "logs/" + stage + ".log"))}
             save_json(str(receipt_path(root, stage)), record)
+            # From this point previous downstream results are invalid even if the
+            # backend fails. Reuse preflight state during long waits without rescans.
+            task["stale_stages"] = [s for s in STAGE_IDS[STAGE_IDS.index(stage) + 1:]
+                                    if statuses[s]["state"] in ("succeeded", "stale")]
             task.update(stage=stage, log=record["log"])
             write_task(root, task)
             clean_stage(root, stage, previous)
@@ -587,8 +662,11 @@ def wait_reports(root, task_id, after, deadline):
             break
         time.sleep(0.25)
     ready = []
-    if len(completed) > after:
+    stale = task.get("stale_stages", [])
+    if len(completed) > after or not busy:
         states = stage_statuses(root)
+        stale = [s for s, state in states.items() if state["state"] == "stale"]
+    if len(completed) > after:
         for stage in completed[after:]:
             record = read_record(receipt_path(root, stage))
             if (record.get("launch_token") != task_id or record.get("workdir") != str(root)
@@ -604,6 +682,7 @@ def wait_reports(root, task_id, after, deadline):
                           "completed_ns": str(record["completed_ns"]), "json": str(result_path(root, stage)),
                           "markdown": record["reports"]["md"], "html": record["reports"]["html"]})
     return dict(ok=True, task_id=task_id, status=task.get("status"), busy=busy, stage=task.get("stage"),
+                stale_stages=stale,
                 ready=ready, next_after=len(completed), error=task.get("error"),
                 error_kind=task.get("error_kind"))
 
@@ -628,6 +707,7 @@ def main():
     p.add_argument("--task-id", help="--start 返回的 task_id，与 --after 一起使用")
     p.add_argument("--check", action="store_true", help="只读预览，不保存、不启动")
     p.add_argument("--approve", metavar="DIGEST", help="用户确认后传回同一预览的摘要")
+    p.add_argument("--reuse", nargs="+", choices=STAGE_IDS, default=(), help="用户明确要求沿用上次成功参数的环节")
     p.add_argument("--config-changes", metavar="JSON", help="从默认模板生成本次执行配置的参数，预检与启动传入相同内容，支持 -")
     args = p.parse_args()
     custom_action = any(v is not None for v in (args.custom, args.custom_workflow, args.custom_restore))
@@ -637,6 +717,8 @@ def main():
         p.error("请分别预检和确认")
     if args.config_changes is not None and not args.start:
         p.error("--config-changes 需和 --start 一起使用")
+    if args.reuse and not args.start:
+        p.error("--reuse 需和 --start 一起使用")
     if args.after is not None or args.task_id is not None:
         if not (args.wait and args.task_id and args.after is not None and args.after >= 0):
             p.error("增量等待请指定 --wait --task-id ID --after N，N 从 0 开始")
@@ -675,10 +757,10 @@ def main():
             stages = args.start or []
             request = payload(args.custom)
             if args.check:
-                plan = review_task(root, stages, request, payload(args.config_changes))
+                plan = review_task(root, stages, request, payload(args.config_changes), reuse=args.reuse)
                 plan.pop("stage_inputs", None)
                 emit(dict(plan, ok=True, mode="check"))
-            emit(start(root, stages, request, args.approve, payload(args.config_changes)))
+            emit(start(root, stages, request, args.approve, payload(args.config_changes), reuse=args.reuse))
         if args.stop:
             current = inspect(root)
             if current["task"].get("status") in ACTIVE | {"unresponsive"} and current["busy"]:

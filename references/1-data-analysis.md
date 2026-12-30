@@ -3,7 +3,7 @@
 <!-- 参数表开始 -->
 ## 可修改参数
 
-只提交下表中本次指定的参数。每次新需求从 assets/config_templates 中本环节的默认模板生成，联动以预检为准。
+新需求以本环节默认模板为准，只提交本次指定的参数。用户明确要求沿用时，按[沿用规则](first-use.md#需求确认)核实上次成功配置。
 
 `run_stage.py` 的 `--config-changes` 格式为 `{"data_analysis": {"missing_list": 值}}`。
 

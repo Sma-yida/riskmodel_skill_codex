@@ -72,13 +72,21 @@ def dataset(value):
     return name
 
 
+def elapsed_hms(record):
+    """报告和对话使用同一环节的起止时间。超过一天时累计小时。"""
+    start, end = number(record.get("started_at")), number(record.get("completed_at"))
+    if start is None or end is None or end < start:
+        return None
+    hours, rest = divmod(round(end - start), 3600)
+    minutes, seconds = divmod(rest, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
 def chat_markdown(root, stage, data, record):
-    end, start = number(record.get("completed_at")), number(record.get("started_at"))
+    end = number(record.get("completed_at"))
     time = datetime.fromtimestamp(end).astimezone().strftime("%Y-%m-%d %H:%M:%S") if end is not None else "完成时间未记录"
-    duration = "耗时未记录"
-    if end is not None and start is not None and end >= start:
-        minutes, seconds = divmod(round(end - start, 1), 60)
-        duration = "用时 " + (f"{int(minutes)} 分 " if minutes else "") + (f"{seconds:g} 秒" if minutes or seconds else "不足 0.1 秒")
+    elapsed = elapsed_hms(record)
+    duration = "用时 " + elapsed if elapsed else "耗时未记录"
     title = "①②③④⑤"[STAGE_IDS.index(stage)] + " " + STAGE_NAMES[stage] + "报告"
     render = {"data_analysis": quality_chat, "data_clean_split": split_chat, "feature_select": selection_chat,
               "model_train": training_chat, "model_eval": evaluation_chat}[stage]
@@ -198,6 +206,13 @@ def evaluation_chat(data):
         [dataset(r.get("数据集")), count(r.get("样本总数", r.get("样本数"))), rate(r.get("坏率", r.get("坏样本率"))),
          metric(r.get("KS")), metric(r.get("AUC")), metric(r.get("评分PSI", psi.get(r.get("数据集"))))] for r in rows])
     parts = [intro, table]
+    summary = risk_coverage(data, primary)
+    if summary:
+        parts.append(summary)
+    return "\n\n".join(parts)
+
+
+def risk_coverage(data, primary):
     # 只用主评估集的实际排序箱计数。有效标签数、分箱大小可能不同于总体和理论分位点。
     key = {"验证集(oot_main)": "oot_main", "测试集(test)": "TEST", "test": "TEST"}.get(primary, primary)
     bins = (data.get("分箱排序") or {}).get(key) or []
@@ -207,7 +222,174 @@ def evaluation_chat(data):
         n, hit = bins[0]["样本数"], bins[0]["坏样本数"]
         if 0 < n < total and bad > 0:
             share = "10%" if n * 10 == total else rate(n / total)
-            parts.append(f"主评估集风险最高的一箱有 {count(n)} 条样本（占入箱样本的 {share}），"
-                         f"其中 {count(hit)} 个坏样本，占入箱坏样本（{count(bad)} 个）的 **{rate(hit / bad)}**，"
-                         f"累计 Lift 为 **{metric(bins[0].get('累计Lift'))}**。")
-    return "\n\n".join(parts)
+            return (f"主评估集风险最高的一箱有 {count(n)} 条样本（占入箱样本的 {share}），"
+                    f"其中 {count(hit)} 个坏样本，占入箱坏样本（{count(bad)} 个）的 **{rate(hit / bad)}**，"
+                    f"累计 Lift 为 **{metric(bins[0].get('累计Lift'))}**。")
+    return ""
+
+
+# HTML 概览复用对话的口径与格式化函数。三段依次为执行条件、主要结果（加粗）、比较依据。
+def quality_overview(data, settings):
+    info = data.get("样本整体概述") or {}
+    stats = data.get("违约率分析") or {}
+    overall = stats.get("总体情况") or {}
+    label = f"以 {settings['label']} 为标签，" if settings.get("label") else ""
+    title = (f"{label}分析 {date_range(info.get('样本时间范围'))} 的 {count(info.get('数据总量'))} 条样本，"
+             f"覆盖 {count(info.get('样本渠道数量'))} 个渠道、{count((data.get('特征分析') or {}).get('特征总数'))} 个特征。")
+    duplicates = info.get("最大重复次数")
+    identity = "ID 无重复" if duplicates == 1 else f"同一 ID 最多出现 {count(duplicates)} 次"
+    result = (f"{identity}，灰样本 {count(overall.get('灰样本数量'))} 条，"
+              f"坏样本 {count(overall.get('坏样本数量'))} 条，整体坏率 {rate(overall.get('平均违约率'))}。")
+    detail = ""
+    channels = [r for r in stats.get("按渠道") or [] if number(str(r.get("违约率")).rstrip("%")) is not None]
+    if len(channels) > 1:
+        highest = max(channels, key=lambda r: float(str(r["违约率"]).rstrip("%")))
+        n, bad = overall.get("样本总量"), overall.get("坏样本数量")
+        if all(type(v) is int and v > 0 for v in (n, bad, highest.get("样本总量"), highest.get("坏样本数量"))):
+            detail = (f"{highest['渠道']}的坏率为 {highest['违约率']}，"
+                      f"样本量占 {highest['样本总量']/n:.1%}，坏样本数占 {highest['坏样本数量']/bad:.1%}。")
+    return title, result, detail
+
+
+def split_overview(data, settings):
+    info, method = data.get("数据清洗概览") or {}, data.get("数据切分方式") or {}
+    rules = []
+    if settings.get("label_list_keep"):
+        rules.append("保留标签为 " + "、".join(map(str, settings["label_list_keep"])) + " 的样本")
+    if settings.get("fill_val") is not None:
+        rules.append(f"缺失填充值为 {settings['fill_val']}")
+    if method.get("切分方法"):
+        rules.append(method["切分方法"])
+    if settings.get("method") in ("date_proportion", "random") and settings.get("test_size") is not None:
+        rules.append("测试集目标占比 " + rate(settings["test_size"]))
+    groups = (data.get("数据集分布") or {}).get("整体分布") or []
+    samples = []
+    for row in groups:
+        name = dataset(row.get("数据集"))
+        if name not in ("训练集", "测试集", "跨期验证集"):
+            continue
+        dates = date_range(row.get("时间范围"))
+        if dates != "—" and settings.get("method") == "date_range":
+            name += f"（{dates}）"
+        samples.append(f"{name}坏率 {rate(row.get('违约率'))}")
+    source = method.get("PSI来源")
+    if source in ("复制 TEST", "复制 OOT_MAIN"):
+        samples.append(f"PSI 对照复用{dataset(source.split()[-1])}")
+    result = f"主样本清洗前 {count(info.get('原始样本数量'))} 条，清洗后 {count(info.get('清洗后样本数量'))} 条。"
+    return "，".join(rules) + ("。" if rules else ""), result, "，".join(samples) + ("。" if samples else "")
+
+
+def selection_overview(data, settings):
+    info = data.get("特征筛选概览") or {}
+    steps = info.get("筛选过程") or []
+    if settings.get("upload_fea_list") or any(s.get("步骤") == "指定特征清单" for s in steps):
+        title = "本次按指定名单选取特征。"
+    else:
+        rules = [label + str(settings[k]) for k, label in (("iv_thresh", "IV ≥ "), ("psi_thresh", "PSI < "),
+                 ("corr_thresh", "绝对相关系数上限 ")) if settings.get(k) is not None]
+        if settings.get("miss_thresh") is not None:
+            rules.append("缺失率 < " + rate(settings["miss_thresh"]))
+        if settings.get("use_null_importance"):
+            rules.append("启用 Null Importance")
+        title = "筛选条件为 " + "、".join(rules) + "。" if rules else ""
+    result = f"最终保留 {count(info.get('筛选后特征数'))} 个拟入模特征。"
+    if info.get("总特征数") is not None:
+        result = f"从 {count(info['总特征数'])} 个候选特征中" + result
+    changes = []
+    for prev, cur in zip(steps, steps[1:]):
+        n, m = number(prev.get("剩余特征数")), number(cur.get("剩余特征数"))
+        if n is not None and m is not None and n > m:
+            changes.append(f"{cur.get('步骤')}剔除 {count(n-m)} 个")
+    detail = "，".join(changes) + ("。" if changes else "")
+    leaders = (data.get("特征详情") or {}).get("IV值TOP10特征") or []
+    if leaders and all(leaders[0].get(k) is not None for k in ("特征名称", "IV值", "PSI值")):
+        top = leaders[0]
+        detail += f"入选特征中 {top['特征名称']} 的 IV 最高（{metric(top['IV值'])}），PSI 为 {metric(top['PSI值'])}。"
+    return title, result, detail
+
+
+def objective_label(target, *, show_code=False):
+    direction = {"maximize": "最大化", "minimize": "最小化"}.get(target.get("方向"), target.get("方向") or "")
+    metric = target.get("指标") or "—"
+    label = {"ks": "KS", "lift_tail10": "高风险 10% Lift", "lift_head10": "低风险 10% Lift"}.get(metric, metric)
+    code = target.get("数据集")
+    name = dataset(code)
+    if show_code and code and name != code:
+        name += f"（{code}）"
+    return f"{direction}{name} {label}"
+
+
+def training_overview(data, settings):
+    perf, tuning = data.get("模型性能指标") or {}, data.get("超参数寻优信息") or {}
+    n = (data.get("入模特征信息") or {}).get("入模特征数量")
+    result = ""
+    if "leaderboard" in data or settings.get("model_select") == "AutoGluon":
+        board = data.get("leaderboard") or []
+        top = board[0] if board else {}
+        return (f"AutoGluon 使用 {count(n)} 个特征。",
+                f"验证集排名第一的模型为 {top.get('model')}，得分 {metric(top.get('score_val'))}。" if top else "",
+                "本次未保存预测器，无法继续评估。" if settings.get("save_autogluon_predictor") is False else "")
+    if "特征流转" in data or settings.get("model_select") == "LrScorecard":
+        size = (data.get("特征流转") or {}).get("最终入模变量数")
+        title = f"WOE-LR 评分卡最终使用 {count(size)} 个变量，主验证集为{dataset(perf.get('主验证集'))}。"
+    else:
+        title = f"LightGBM 使用 {count(n)} 个特征，"
+        if tuning:
+            mode = {"single": "单目标", "multi": "多目标"}.get(tuning.get("优化模式"), "")
+            targets = [objective_label(t) for t in tuning.get("优化目标") or []]
+            planned = count(tuning.get("寻优次数", settings.get("n_trials")))
+            title += f"计划进行 {planned} 轮 Optuna {mode}寻优" + ("，" + "、".join(targets) if targets else "") + "。"
+            if tuning.get("完成试验数") is not None and tuning.get("可行解数") is not None:
+                result = f"实际完成 {count(tuning['完成试验数'])} 轮，得到 {count(tuning['可行解数'])} 个可行解。"
+            else:
+                result = "本次未完整记录实际完成数和可行解数。"
+            trial, selection = tuning.get("推荐试验编号"), tuning.get("最终选解数据集")
+            if type(trial) is int and trial >= 0:
+                basis = f"按{dataset(selection)} KS " if selection else ""
+                fallback = tuning.get("可行解数") == 0 or "兜底" in str(perf.get("模型寻优方式"))
+                result += basis + ("选出备选" if fallback else "选中") + f"试验 {trial}。"
+        else:
+            source = (data.get("模型参数信息") or {}).get("模型参数来源")
+            title += "使用上传的复现参数，未运行寻优。" if "上传" in str(source) else "采用固定参数训练，未运行寻优。"
+            params = perf.get("模型关键参数") or {}
+            if params.get("n_estimators") is not None and params.get("learning_rate") is not None:
+                result = f"本次迭代轮数参数为 {params['n_estimators']}，学习率为 {params['learning_rate']}。"
+    rows = perf.get("数据集指标对比") or []
+    scores = []
+    for r in rows:
+        name = dataset(r.get("数据集标识") or r.get("数据集"))
+        if name in ("训练集", "测试集", "跨期验证集") and number(r.get("KS值", r.get("KS"))) is not None:
+            scores.append(f"{name} KS {metric(r.get('KS值', r.get('KS')))}")
+    detail = "，".join(scores) + ("。" if scores else "")
+    if dataset(tuning.get("最终选解数据集")) == "跨期验证集":
+        detail += "跨期验证集参与了选模，需另用未参与选模的样本验证。"
+    return title, result, detail
+
+
+def evaluation_overview(data, settings):
+    primary = data.get("评估数据集")
+    name = (data.get("模型信息") or {}).get("模型名称")
+    rows = data.get("模型效果评估") or []
+    main = next((r for r in rows if r.get("数据集") == primary), {})
+    title = f"本次用{dataset(primary)}"
+    if date_range(main.get("时间范围")) != "—":
+        title += f"（{date_range(main['时间范围'])}）"
+    title += f"评估 {name or '当前模型'}"
+    if settings.get("bin_num"):
+        title += f"，按风险等频分箱，目标为 {settings['bin_num']} 箱"
+    if name == "LrScorecard":
+        title += "，沿用训练时的评分刻度"
+    elif data.get("分数转换结果") and all(settings.get(k) is not None for k in ("p0", "pdo", "theta")):
+        title += f"，转分采用 p0={settings['p0']}、PDO={settings['pdo']}、θ={settings['theta']}"
+    psi = (data.get("模型稳定性评估") or {}).get("PSI明细") or {}
+    value = main.get("评分PSI", psi.get(primary))
+    result = f"主评估集 KS 为 {metric(main.get('KS'))}，AUC 为 {metric(main.get('AUC'))}"
+    if number(value) is not None:
+        result += f"，相对训练集的 PSI 为 {metric(value)}"
+    return title + "。", result + "。", risk_coverage(data, primary).replace("**", "")
+
+
+def overview(stage, data):
+    render = {"data_analysis": quality_overview, "data_clean_split": split_overview,
+              "feature_select": selection_overview, "model_train": training_overview, "model_eval": evaluation_overview}
+    return render[stage](data, data.get("settings") or {})

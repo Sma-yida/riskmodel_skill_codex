@@ -6,8 +6,8 @@
 
 只在首次查询或操作项目、切换沙箱或更换 Skill 版本时执行。由 `opensandbox-sandbox-manager` 负责服务可用性、创建或复用、就绪、上传和续期。所有远端 `exec` 的 `--cwd` 均为平台实际分配的个人根目录。根目录不明时停止，不套用公共挂载点或推算用户名。无需检查解释器、Java、依赖，也不安装软件。
 
-1. 就绪后，原样将下面整个命令交给管理技能的 `exec`。本版程序目录固定为个人根目录下的 `.risk-modeling-1.0.0-rc.4-test.3`。这是专用目录，不得当作项目。命令使用复测包内置的 SHA-256 校验程序和模板。校验过的同版目录可直接复用。
-2. 仅当返回 `upload_required` 时，核对安装在 AIWork 的本技能资源 `assets/runtime.zip` 和返回的远端绝对路径 `remote`。由管理技能按其上传规则调用 `upload --sandbox-id "$ID" --local "$LOCAL_SKILL/assets/runtime.zip" --remote "$REMOTE" --mode 600`。确认上传成功后，在同一沙箱和个人根目录再次执行下方原命令。无需上传技能外层 ZIP、重新打包或逐文件检索。宿主只读取技能、传输文件和展示产物，不在本地运行命令。
+1. 就绪后，原样将下面整个命令交给管理技能的 `exec`。本版程序目录固定为个人根目录下的 `.risk-modeling-r4`。这是专用目录，不得当作项目。命令使用安装包内置的 SHA-256 校验程序和模板。校验过的同版目录可直接复用。
+2. 仅当返回 `upload_required` 时，核对安装在 AIWork 的本技能资源 `assets/runtime.zip` 和返回的远端绝对路径 `remote`。由管理技能按其上传规则调用 `upload --sandbox-id "$ID" --local "$LOCAL_SKILL/assets/runtime.zip" --remote "$REMOTE" --mode 600`。确认上传成功后，在同一沙箱和个人根目录再次执行下方原命令。无需上传技能外层 ZIP、重新打包或逐文件检索。宿主只读取技能、传输文件、展示产物和整理本技能交付的 HTML，不在本地运行命令。
 3. 仅在最终退出码为 0 且返回 `ready` 时，以 `skill` 的绝对路径作为后续 `SKILL`。本次会话不再逐环节部署。若资源不可读、上传未获准、校验失败或路径冲突，说明缺项并停止。保留原目录和旧版本，由平台提供该版程序或修复权限后再试。不要覆盖、删除或改用其他版本。
 
 下方两个摘要由构建工具写入。开发源码中若仍有双下划线占位符，应使用构建后的安装包。
@@ -21,10 +21,10 @@ from zipfile import ZipFile
 from io import BytesIO
 import json
 
-archive = "973fd5e6fd6916c230c6454d46804978ebb07efc9e2456ecf1ea0c58e639fef1"
-content = "3ce32d85545a1c51a258e3a678c1edcc2c2a97c3afcb179796b84e737bfbffca"
+archive = "3286d74c7944caa4ed450d8dd95177544cfa4b6e2d959c1f262b4dc1776d8ce1"
+content = "41e740b76bbd4ba4c11c8fdab3e3864c57f087d0cf874d1225ca4ac792953754"
 root = Path.cwd()
-dest = root / ".risk-modeling-1.0.0-rc.4-test.3"
+dest = root / ".risk-modeling-r4"
 upload = root / (dest.name + ".zip")
 if root == root.parent or len(archive) != 64 or dest.is_symlink() or upload.is_symlink():
     raise SystemExit("请核对个人根目录、程序路径与安装包")
@@ -129,4 +129,4 @@ python3 -B "$SKILL/scripts/run_stage.py" -w "$WORK" --status
 
 执行器核对配置摘要、相关输入、上游记录和实际产物。训练参数变化影响训练与评估，主数据变化从分析开始失效，外部 OOT 变化从清洗开始失效。输入在执行中变化会判失败，不自动重跑所有下游环节。
 
-核对报告时以当次结果 JSON 中的 `settings` 为准。数据、参数或产物有变化时先查询当前状态，再引用报告。历史或过期结果不能作为当前结果发布。
+核对报告时以当次结果 JSON 中的 `settings` 为准。数据、参数或产物有变化时先查询当前状态，再引用报告。历史或过期结果不能作为当前结果发布。重连后依照[工作区报告管理](first-use.md#工作区报告管理)处理已确认失效的 HTML。
